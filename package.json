@@ -12,10 +12,6 @@
     "samples:down": "docker compose down"
   },
   "dependencies": {
-    "@opentelemetry/api-logs": "^0.223.0",
-    "@opentelemetry/instrumentation": "^0.301.2",
-    "@opentelemetry/sdk-logs": "^3.1.1",
-    "@vercel/otel": "^2.3.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"

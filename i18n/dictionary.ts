@@ -9,6 +9,9 @@ import * as service from "./service";
 import * as trace from "./trace";
 import * as xview from "./xview";
 import * as runtime from "./runtime";
+import * as traffic from "./traffic";
+import * as hotspots from "./hotspots";
+import * as resources from "./resources";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -25,6 +28,9 @@ export async function getDictionary() {
     trace: trace[l],
     xview: xview[l],
     runtime: runtime[l],
+    traffic: traffic[l],
+    hotspots: hotspots[l],
+    resources: resources[l],
   };
 }
 

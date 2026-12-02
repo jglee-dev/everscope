@@ -9,7 +9,7 @@ export const en = {
   error: "Failed to load data",
   retry: "Try again",
   notFound: "Page not found",
-  backHome: "Back to services",
+  backHome: "Back to dashboard",
   description: "OpenTelemetry APM dashboard",
   ms: "ms",
 };
@@ -23,7 +23,7 @@ export const ko: typeof en = {
   error: "데이터를 불러오지 못했습니다",
   retry: "다시 시도",
   notFound: "페이지를 찾을 수 없습니다",
-  backHome: "서비스 목록으로",
+  backHome: "대시보드로",
   description: "OpenTelemetry 기반 APM 대시보드",
   ms: "ms",
 };

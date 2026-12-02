@@ -3,7 +3,6 @@ import type { Locale } from "@/i18n/config";
 // NaN values mark buckets with no data: drawn as a gap and left out of avg/max.
 export type Series = { name: string; className: string; values: number[] };
 
-const W = 600;
 const H = 180;
 const PAD = { left: 48, right: 8, top: 8, bottom: 22 };
 
@@ -14,15 +13,18 @@ export default function LineChart({
   series,
   locale,
   labels,
+  width: W = 600,
 }: {
   title: string;
   times: number[];
   series: Series[];
   locale: Locale;
   labels: { avg: string; max: string };
+  /** viewBox width: set it near the rendered px width so tick text stays readable in narrow cells. */
+  width?: number;
 }) {
   const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const finite = (vs: number[]) => vs.filter(Number.isFinite);
   const yMax = Math.max(1e-9, ...series.flatMap((s) => finite(s.values)));
   const x = (i: number) => PAD.left + (i / Math.max(1, times.length - 1)) * (W - PAD.left - PAD.right);

@@ -1,0 +1,205 @@
+import { cache } from "react";
+import Link from "next/link";
+import { query } from "@/lib/clickhouse";
+import type { Locale } from "@/i18n/config";
+import type { Dictionary } from "@/i18n/dictionary";
+
+type Props = { locale: Locale; t: Dictionary["services"]; common: Dictionary["common"] };
+type Status = "normal" | "warning" | "critical";
+
+// Per-service + overall (total = 1) stats for the current 5 min and the 5 min before it.
+// null = no spans in that window. Windows lag 10s: spans arrive only after they finish (plus exporter batching).
+type Row = {
+  name: string;
+  total: number;
+  n: number; pn: number;
+  avg: number | null; pavg: number | null;
+  p95: number | null; pp95: number | null;
+  e: number; pe: number;
+};
+type Bucket = { name: string; ago: number; c: number };
+
+const WINDOW = 300;
+const BUCKETS = 30; // 10s buckets over 5 minutes
+
+// Shared by the KPI tiles and the health cards: one round trip per render.
+const loadStats = cache(() =>
+  query<Row>(`
+    WITH Timestamp >= now() - ${WINDOW + 10} AS cur
+    SELECT ServiceName AS name, grouping(ServiceName) AS total,
+      countIf(cur) AS n, countIf(NOT cur) AS pn,
+      avgIf(Duration, cur) / 1e6 AS avg, avgIf(Duration, NOT cur) / 1e6 AS pavg,
+      quantileIf(0.95)(Duration, cur) / 1e6 AS p95, quantileIf(0.95)(Duration, NOT cur) / 1e6 AS pp95,
+      countIf(cur AND StatusCode = 'Error') AS e, countIf(NOT cur AND StatusCode = 'Error') AS pe
+    FROM otel_traces
+    WHERE Timestamp >= now() - ${2 * WINDOW + 10} AND Timestamp < now() - 10 AND SpanKind = 'Server'
+    GROUP BY GROUPING SETS ((ServiceName), ())`),
+);
+
+function status(errorPct: number, p95: number): Status {
+  if (errorPct >= 5 || p95 >= 2000) return "critical";
+  if (errorPct >= 1 || p95 >= 1000) return "warning";
+  return "normal";
+}
+
+const RANK: Record<Status, number> = { critical: 0, warning: 1, normal: 2 };
+const TEXT: Record<Status, string> = {
+  normal: "",
+  warning: "text-amber-600 dark:text-amber-400",
+  critical: "text-red-600 dark:text-red-400",
+};
+const DOT: Record<Status, string> = {
+  normal: "bg-emerald-500",
+  warning: "bg-amber-500",
+  critical: "bg-red-500",
+};
+const TILE: Record<Status, string> = {
+  normal: "border-black/10 dark:border-white/10",
+  warning: "border-amber-400 bg-amber-50 dark:border-amber-500/60 dark:bg-amber-950/30",
+  critical: "border-red-400 bg-red-50 dark:border-red-500/60 dark:bg-red-950/30",
+};
+
+const errPct = (e: number, n: number) => (n ? (e * 100) / n : 0);
+
+export async function KpiTiles({ locale, t, common }: Props) {
+  const rows = await loadStats();
+  const all = rows.find((r) => r.total);
+  if (!all || all.n === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
+
+  const services = rows.filter((r) => !r.total);
+  const err = errPct(all.e, all.n);
+  const perr = all.pn ? errPct(all.pe, all.pn) : null;
+  const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  const n1 = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
+
+  const tiles: { label: string; value: string; cur: number; prev: number | null; status?: Status }[] = [
+    { label: t.kpi.tps, value: n1.format(all.n / WINDOW), cur: all.n, prev: all.pn || null },
+    { label: t.kpi.avg, value: n0.format(all.avg ?? 0), cur: all.avg ?? 0, prev: all.pavg },
+    { label: t.kpi.p95, value: n0.format(all.p95 ?? 0), cur: all.p95 ?? 0, prev: all.pp95, status: status(0, all.p95 ?? 0) },
+    { label: t.kpi.errorRate, value: pct.format(err / 100), cur: err, prev: perr, status: status(err, 0) },
+    { label: t.kpi.errors, value: n0.format(all.e), cur: all.e, prev: all.pn ? all.pe : null },
+    {
+      label: t.kpi.services,
+      value: n0.format(services.filter((r) => r.n).length),
+      // A % change of a small count is noise; a service going silent shows up as a red health card instead.
+      cur: 0,
+      prev: null,
+    },
+  ];
+
+  return (
+    <ul aria-label={t.kpi.label} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {tiles.map((k) => {
+        const s = k.status ?? "normal";
+        return (
+          <li key={k.label} className={`rounded-lg border p-3 ${TILE[s]}`}>
+            <div className="flex items-baseline justify-between gap-2 text-xs opacity-70">
+              <span>{k.label}</span>
+              {s !== "normal" && <span className={`font-semibold ${TEXT[s]}`}>{t.status[s]}</span>}
+            </div>
+            <div className={`mt-1 text-2xl font-semibold tabular-nums ${TEXT[s]}`}>{k.value}</div>
+            <Delta cur={k.cur} prev={k.prev} locale={locale} t={t} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Delta({ cur, prev, locale, t }: { cur: number; prev: number | null; locale: Locale; t: Props["t"] }) {
+  // No baseline window, or 0 -> 0: nothing to compare.
+  if (prev === null || (prev === 0 && cur === 0)) return <div className="h-4" />;
+  const f = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+  const text = prev === 0 ? t.new : f.format(Math.abs(cur - prev) / prev);
+  return (
+    <div className="h-4 text-xs tabular-nums opacity-60" title={t.vsPrev}>
+      {cur >= prev ? "▲" : "▼"} {text} <span className="sr-only">{t.vsPrev}</span>
+    </div>
+  );
+}
+
+export async function HealthCards({ locale, t, common }: Props) {
+  const [rows, buckets] = await Promise.all([
+    loadStats(),
+    // Bucket index relative to ClickHouse's now() so app/DB clock skew can't shift the sparkline.
+    query<Bucket>(`
+      SELECT ServiceName AS name, least(intDiv(dateDiff('second', Timestamp, now() - 10), 10), ${BUCKETS - 1}) AS ago, count() AS c
+      FROM otel_traces
+      WHERE Timestamp >= now() - ${BUCKETS * 10 + 10} AND Timestamp < now() - 10 AND SpanKind = 'Server'
+      GROUP BY name, ago`),
+  ]);
+
+  const cards = rows
+    // Keep services that were busy in the previous window but are silent now: that is an outage, not "nothing to show".
+    .filter((r) => !r.total && (r.n || r.pn))
+    .map((r) => {
+      const err = errPct(r.e, r.n);
+      const p95 = r.n ? (r.p95 ?? 0) : 0;
+      const silent = r.n === 0;
+      return { name: r.name, tps: r.n / WINDOW, p95, err, silent, status: silent ? "critical" as const : status(err, p95) };
+    })
+    .sort((a, b) => RANK[a.status] - RANK[b.status] || b.err - a.err || b.p95 - a.p95);
+  if (cards.length === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
+
+  const series = new Map<string, number[]>();
+  for (const b of buckets) {
+    const s = series.get(b.name) ?? series.set(b.name, Array(BUCKETS).fill(0)).get(b.name)!;
+    s[BUCKETS - 1 - b.ago] = b.c / 10;
+  }
+  const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  const n1 = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
+
+  return (
+    <section aria-labelledby="health-title">
+      <h2 id="health-title" className="mb-2 text-base font-semibold">{t.health}</h2>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map((c) => (
+          <li key={c.name} className={`rounded-lg border p-3 ${TILE[c.status]}`}>
+            <div className="flex items-center justify-between gap-2">
+              <Link
+                href={`/${locale}/services/${encodeURIComponent(c.name)}`}
+                className="truncate font-medium hover:underline"
+              >
+                {c.name}
+              </Link>
+              <span className={`flex shrink-0 items-center gap-1.5 text-xs font-medium ${TEXT[c.status]}`}>
+                <span className={`size-2 rounded-full ${DOT[c.status]}`} aria-hidden />
+                {c.silent ? t.noTraffic : t.status[c.status]}
+              </span>
+            </div>
+            <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
+              <Stat label={t.tps} value={n1.format(c.tps)} />
+              <Stat label={t.p95} value={`${n0.format(c.p95)} ${common.ms}`} warn={TEXT[status(0, c.p95)]} />
+              <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0)]} />
+            </dl>
+            <Sparkline values={series.get(c.name) ?? Array(BUCKETS).fill(0)} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Stat({ label, value, warn = "" }: { label: string; value: string; warn?: string }) {
+  return (
+    <div>
+      <dt className="opacity-60">{label}</dt>
+      <dd className={`text-sm font-semibold tabular-nums ${warn}`}>{value}</dd>
+    </div>
+  );
+}
+
+// Decorative: the card already states the TPS value.
+function Sparkline({ values }: { values: number[] }) {
+  const w = 200, h = 32;
+  const max = Math.max(...values, 0.0001);
+  const points = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 2 - (v / max) * (h - 4)}`).join(" ");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden
+      className="mt-2 h-8 w-full text-sky-600 dark:text-sky-400">
+      <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}

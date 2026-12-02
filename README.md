@@ -65,7 +65,13 @@ docker compose exec clickhouse clickhouse-client --user otel --password otel -d 
   OTEL_SERVICE_NAME=my-node OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
     node --require @opentelemetry/auto-instrumentations-node/register index.js
   ```
-- **Next.js**: `@vercel/otel` + `instrumentation.ts` (이 프로젝트의 [instrumentation.ts](instrumentation.ts) 참고)
+- **Next.js**: `@vercel/otel` 설치 후 프로젝트 루트에 `instrumentation.ts`
+  ```ts
+  import { registerOTel } from "@vercel/otel";
+  export function register() {
+    registerOTel({ serviceName: "my-next-app" }); // OTEL_EXPORTER_OTLP_ENDPOINT 필요
+  }
+  ```
 
 예시는 [samples/](samples/)에 있습니다.
 
@@ -78,4 +84,4 @@ docker compose exec clickhouse clickhouse-client --user otel --password otel -d 
 - `proxy.ts` — 로케일 없는 경로를 `Accept-Language` 기준으로 리다이렉트
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
 
-환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`, `OTEL_EXPORTER_OTLP_ENDPOINT`
+환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`

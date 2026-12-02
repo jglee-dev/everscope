@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
+import { serviceColor } from "@/lib/service-color";
 
-export type XViewProps = { service: string; locale: Locale; t: Dictionary["xview"] };
+// service omitted = all services (dashboard).
+export type XViewProps = { service?: string; locale: Locale; t: Dictionary["xview"]; height?: number };
 
-type Point = { traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
+type Point = { service: string; traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
 type Range = { t0: number; t1: number; d0: number; d1: number };
 type Drag = { x0: number; y0: number; x1: number; y1: number };
 
@@ -41,7 +43,8 @@ function scales(w: number, h: number, now: number, yMax: number) {
   };
 }
 
-export default function XView({ service, locale, t }: XViewProps) {
+export default function XView({ service, locale, t, height = 288 }: XViewProps) {
+  const all = service === undefined;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const points = useRef<Point[]>([]);
   const lastTs = useRef(0);
@@ -52,6 +55,8 @@ export default function XView({ service, locale, t }: XViewProps) {
   const [stats, setStats] = useState({ points: 0, errors: 0 });
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [services, setServices] = useState<string[]>([]); // sorted by name; colour comes from serviceColor(name)
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
 
   // Reset selection when navigating to another service (component instance may be reused).
   const [shownService, setShownService] = useState(service);
@@ -59,6 +64,8 @@ export default function XView({ service, locale, t }: XViewProps) {
     setShownService(service);
     setRange(null);
     setSelected([]);
+    setServices([]);
+    setHidden(new Set());
   }
   useEffect(() => {
     points.current = [];
@@ -73,7 +80,9 @@ export default function XView({ service, locale, t }: XViewProps) {
       const now = Date.now();
       const since = Math.max(now - WINDOW_MS, lastTs.current - OVERLAP_MS);
       try {
-        const res = await fetch(`/api/xview?${new URLSearchParams({ service, since: String(since) })}`, { cache: "no-store" });
+        const qs = new URLSearchParams({ since: String(since) });
+        if (service) qs.set("service", service);
+        const res = await fetch(`/api/xview?${qs}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as Point[];
         if (!alive) return;
@@ -84,6 +93,10 @@ export default function XView({ service, locale, t }: XViewProps) {
         const sorted = merged.map((p) => p.durationMs).sort((a, b) => a - b);
         yMax.current = niceMax(Math.max(10, (sorted[Math.floor(sorted.length * 0.98)] ?? 0) * 1.1));
         setStats({ points: merged.length, errors: merged.filter((p) => p.error).length });
+        setServices((prev) => {
+          const added = [...new Set(fresh.map((p) => p.service))].filter((n) => !prev.includes(n));
+          return added.length ? prev.concat(added).sort() : prev;
+        });
         setFailed(false);
       } catch {
         if (alive) setFailed(true);
@@ -142,13 +155,17 @@ export default function XView({ service, locale, t }: XViewProps) {
       }
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      for (let ts = Math.ceil((now - WINDOW_MS) / 60_000) * 60_000; ts <= now; ts += 60_000) {
+      // At least ~70px per tick so labels never touch; the last label is kept inside the canvas.
+      const pxPerMin = (w - PAD.left - PAD.right) / (WINDOW_MS / 60_000);
+      const step = ([1, 2, 5].find((m) => m * pxPerMin >= 70) ?? 5) * 60_000;
+      for (let ts = Math.ceil((now - WINDOW_MS) / step) * step; ts <= now; ts += step) {
         const x = Math.round(s.x(ts)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(x, PAD.top);
         ctx.lineTo(x, bottom);
         ctx.stroke();
-        ctx.fillText(timeFmt.format(ts), x, bottom + 6);
+        const label = timeFmt.format(ts);
+        ctx.fillText(label, Math.min(x, w - ctx.measureText(label).width / 2), bottom + 6);
       }
 
       ctx.save();
@@ -162,11 +179,14 @@ export default function XView({ service, locale, t }: XViewProps) {
         ctx.fillRect(x0, y0, s.x(range.t1) - x0, s.y(range.d0) - y0);
       }
       // Normal first, errors on top so they are never hidden.
+      ctx.globalAlpha = all ? 0.75 : 1;
       for (const err of [false, true]) {
-        ctx.fillStyle = err ? c.err : c.dot;
         for (const p of points.current) {
-          if (p.error === err) ctx.fillRect(s.x(p.ts) - 1.5, s.y(p.durationMs) - 1.5, 3, 3);
+          if (p.error !== err || hidden.has(p.service)) continue;
+          ctx.fillStyle = err ? c.err : all ? serviceColor(p.service)[dark.matches ? "dark" : "light"] : c.dot;
+          ctx.fillRect(s.x(p.ts) - 1.5, s.y(p.durationMs) - 1.5, 3, 3);
         }
+        ctx.globalAlpha = 1;
       }
       const d = drag.current;
       if (d) {
@@ -182,13 +202,13 @@ export default function XView({ service, locale, t }: XViewProps) {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [range, locale, t.unitMs]);
+  }, [range, locale, t.unitMs, all, hidden]);
 
   const select = (r: Range) => {
     setRange(r);
     setSelected(
       points.current
-        .filter((p) => p.ts >= r.t0 && p.ts <= r.t1 && p.durationMs >= r.d0 && p.durationMs <= r.d1)
+        .filter((p) => !hidden.has(p.service) && p.ts >= r.t0 && p.ts <= r.t1 && p.durationMs >= r.d0 && p.durationMs <= r.d1)
         .sort((a, b) => b.durationMs - a.durationMs),
     );
   };
@@ -232,11 +252,37 @@ export default function XView({ service, locale, t }: XViewProps) {
         <h2 className="text-base font-semibold">{t.title}</h2>
         <span className="text-zinc-500 dark:text-zinc-400">{t.window}</span>
         <span>{summary}</span>
-        <span className="flex items-center gap-3 text-zinc-500 dark:text-zinc-400">
-          <span className="flex items-center gap-1">
-            <span className="inline-block size-2 bg-blue-600 dark:bg-blue-400" aria-hidden />
-            {t.normal}
-          </span>
+        <span className="flex flex-wrap items-center gap-3 text-zinc-500 dark:text-zinc-400">
+          {all ? (
+            services.map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={!hidden.has(name)}
+                title={fill(t.toggleService, { service: name })}
+                onClick={() =>
+                  setHidden((h) => {
+                    const next = new Set(h);
+                    if (!next.delete(name)) next.add(name);
+                    return next;
+                  })
+                }
+                className="flex items-center gap-1 aria-[pressed=false]:line-through aria-[pressed=false]:opacity-50"
+              >
+                <span
+                  className="inline-block size-2 bg-(--c) dark:bg-(--cd)"
+                  style={{ "--c": serviceColor(name).light, "--cd": serviceColor(name).dark } as React.CSSProperties}
+                  aria-hidden
+                />
+                {name}
+              </button>
+            ))
+          ) : (
+            <span className="flex items-center gap-1">
+              <span className="inline-block size-2 bg-blue-600 dark:bg-blue-400" aria-hidden />
+              {t.normal}
+            </span>
+          )}
           <span className="flex items-center gap-1">
             <span className="inline-block size-2 bg-red-600 dark:bg-red-400" aria-hidden />
             {t.error}
@@ -266,8 +312,9 @@ export default function XView({ service, locale, t }: XViewProps) {
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={fill(t.ariaLabel, { service, points: stats.points, errors: stats.errors })}
-        className="h-72 w-full cursor-crosshair touch-none select-none"
+        aria-label={fill(t.ariaLabel, { service: service ?? t.allServices, points: stats.points, errors: stats.errors })}
+        style={{ height }}
+        className="w-full cursor-crosshair touch-none select-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -306,6 +353,7 @@ export default function XView({ service, locale, t }: XViewProps) {
                 <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                   <tr>
                     <th className="py-1 pr-4 font-medium">{t.colTime}</th>
+                    {all && <th className="py-1 pr-4 font-medium">{t.colService}</th>}
                     <th className="py-1 pr-4 font-medium">{t.colName}</th>
                     <th className="py-1 pr-4 text-right font-medium">{t.colDuration}</th>
                     <th className="py-1 font-medium">{t.colStatus}</th>
@@ -315,6 +363,16 @@ export default function XView({ service, locale, t }: XViewProps) {
                   {selected.slice(0, MAX_ROWS).map((p) => (
                     <tr key={p.spanId} className="border-b border-zinc-100 dark:border-zinc-900">
                       <td className="py-1 pr-4 whitespace-nowrap tabular-nums">{timeFmt.format(p.ts)}</td>
+                      {all && (
+                        <td className="py-1 pr-4 whitespace-nowrap">
+                          <Link
+                            href={`/${locale}/services/${encodeURIComponent(p.service)}`}
+                            className="text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            {p.service}
+                          </Link>
+                        </td>
+                      )}
                       <td className="py-1 pr-4">
                         <Link href={`/${locale}/traces/${p.traceId}`} className="text-blue-600 hover:underline dark:text-blue-400">
                           {p.name}

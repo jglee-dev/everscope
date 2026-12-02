@@ -16,6 +16,7 @@ export const en = {
   capped: "Showing the slowest {shown} of {count}.",
   none: "No transactions in the selected area.",
   colTime: "Time",
+  colService: "Service",
   colName: "Transaction",
   colDuration: "Response time",
   colStatus: "Status",
@@ -24,6 +25,8 @@ export const en = {
   normal: "Normal",
   error: "Error",
   unitMs: "ms",
+  allServices: "all services",
+  toggleService: "Show or hide {service}",
 };
 
 export const ko: typeof en = {
@@ -42,6 +45,7 @@ export const ko: typeof en = {
   capped: "{count}건 중 응답이 느린 {shown}건만 표시합니다.",
   none: "선택한 영역에 트랜잭션이 없습니다.",
   colTime: "시각",
+  colService: "서비스",
   colName: "트랜잭션",
   colDuration: "응답 시간",
   colStatus: "상태",
@@ -50,4 +54,6 @@ export const ko: typeof en = {
   normal: "정상",
   error: "에러",
   unitMs: "ms",
+  allServices: "전체 서비스",
+  toggleService: "{service} 표시/숨기기",
 };

@@ -1,6 +1,6 @@
 // Strings for the service detail screen. Keep en and ko in the same shape.
 export const en = {
-  back: "← All services",
+  back: "← Dashboard",
   range: "Time range",
   ranges: { "15m": "15 min", "1h": "1 hour", "6h": "6 hours" },
   tpsChart: "Throughput (TPS) and errors",
@@ -21,7 +21,7 @@ export const en = {
 };
 
 export const ko: typeof en = {
-  back: "← 전체 서비스",
+  back: "← 대시보드",
   range: "조회 기간",
   ranges: { "15m": "15분", "1h": "1시간", "6h": "6시간" },
   tpsChart: "처리량(TPS)과 에러",
