@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
+import { minSeverity } from "@/lib/severity";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
 
@@ -21,16 +22,21 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
       FROM otel_traces WHERE ${WHERE}
       GROUP BY service, endpoint HAVING errors > 0 ORDER BY errors DESC LIMIT 5`),
     // One row per trace (an error is seen once per hop), preferring the span that explains it:
-    // StatusMessage, else the first exception event's message, else the HTTP status code.
+    // StatusMessage, else the first exception event's message, else the trace's first ERROR log, else the HTTP status code.
     query<Recent>(`
-      SELECT t, traceId, service, endpoint, message FROM (
+      SELECT r.t AS t, r.traceId AS traceId, r.service AS service, r.endpoint AS endpoint,
+             multiIf(r.raw != '', r.raw, l.body != '', l.body, r.http != '', concat('HTTP ', r.http), '') AS message
+      FROM (
         SELECT toUnixTimestamp64Milli(Timestamp) AS t, TraceId AS traceId, ServiceName AS service, SpanName AS endpoint,
                if(StatusMessage != '', StatusMessage,
                   arrayFirst((a, n) -> n = 'exception', Events.Attributes, Events.Name)['exception.message']) AS raw,
-               if(raw = '' AND SpanAttributes['http.response.status_code'] != '',
-                  concat('HTTP ', SpanAttributes['http.response.status_code']), raw) AS message
+               SpanAttributes['http.response.status_code'] AS http
         FROM otel_traces WHERE ${WHERE} AND StatusCode = 'Error'
-        ORDER BY raw = '', Timestamp DESC LIMIT 1 BY TraceId)
+        ORDER BY raw = '', Timestamp DESC LIMIT 1 BY TraceId) AS r
+      LEFT JOIN (
+        SELECT TraceId, argMin(Body, Timestamp) AS body FROM otel_logs
+        WHERE Timestamp >= now() - INTERVAL 5 MINUTE AND SeverityNumber >= ${minSeverity.error} AND TraceId != ''
+        GROUP BY TraceId) AS l ON l.TraceId = r.traceId
       ORDER BY t DESC LIMIT 8`),
   ]);
 

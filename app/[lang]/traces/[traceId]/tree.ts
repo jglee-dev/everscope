@@ -41,3 +41,15 @@ export function buildTree<S extends { SpanId: string; ParentSpanId: string; Star
 const PALETTE = ["bg-sky-500", "bg-emerald-500", "bg-violet-500", "bg-amber-500", "bg-pink-500", "bg-teal-500"];
 export const serviceColor = (services: string[], name: string) =>
   PALETTE[Math.max(0, services.indexOf(name)) % PALETTE.length];
+
+export type TraceLog = { ms: number; SpanId: string; SeverityNumber: number; ServiceName: string; Body: string };
+
+/** Per span: how many logs it has and the highest SeverityNumber among them. */
+export function logsBySpan(logs: Pick<TraceLog, "SpanId" | "SeverityNumber">[]) {
+  const out = new Map<string, { n: number; max: number }>();
+  for (const l of logs) {
+    const s = out.get(l.SpanId) ?? { n: 0, max: 0 };
+    out.set(l.SpanId, { n: s.n + 1, max: Math.max(s.max, l.SeverityNumber) });
+  }
+  return out;
+}

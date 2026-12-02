@@ -1,12 +1,17 @@
 // CommonJS on purpose: OTel's --require hook patches require(), ESM would need a loader.
 const express = require("express");
+// pino records are forwarded to OTel (with trace ids) by the pino auto-instrumentation.
+const log = require("pino")();
 
 const kotlinApi = process.env.KOTLIN_API_URL ?? "http://localhost:8080";
 const app = express();
 
 app.get("/order", async (_req, res) => {
-  const r = await fetch(`${kotlinApi}/orders/${Math.floor(Math.random() * 100)}`);
+  const id = Math.floor(Math.random() * 100);
+  const r = await fetch(`${kotlinApi}/orders/${id}`);
+  if (r.ok) log.info({ id }, "order proxied");
+  else log.error({ id, status: r.status }, "upstream kotlin-api failed");
   res.status(r.status).json(await r.json());
 });
 
-app.listen(3001, () => console.log("node-api on :3001"));
+app.listen(3001, () => log.info("node-api on :3001"));

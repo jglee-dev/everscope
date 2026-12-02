@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/config";
+import { isDark } from "@/lib/theme";
 import type { Dictionary } from "@/i18n/dictionary";
 import { serviceColor } from "@/lib/service-color";
 
@@ -114,7 +115,6 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
   useEffect(() => {
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
-    const dark = matchMedia("(prefers-color-scheme: dark)");
     const timeFmt = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
     const numFmt = new Intl.NumberFormat(locale);
     const ro = new ResizeObserver(() => {
@@ -133,7 +133,8 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
       const dpr = canvas.width / w;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const c = dark.matches ? DARK : LIGHT;
+      const dark = isDark();
+      const c = dark ? DARK : LIGHT;
       const now = Date.now();
       const s = scales(w, h, now, yMax.current);
       const bottom = h - PAD.bottom;
@@ -183,7 +184,7 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
       for (const err of [false, true]) {
         for (const p of points.current) {
           if (p.error !== err || hidden.has(p.service)) continue;
-          ctx.fillStyle = err ? c.err : all ? serviceColor(p.service)[dark.matches ? "dark" : "light"] : c.dot;
+          ctx.fillStyle = err ? c.err : all ? serviceColor(p.service)[dark ? "dark" : "light"] : c.dot;
           ctx.fillRect(s.x(p.ts) - 1.5, s.y(p.durationMs) - 1.5, 3, 3);
         }
         ctx.globalAlpha = 1;

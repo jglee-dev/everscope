@@ -6,14 +6,14 @@ import { query } from "@/lib/clickhouse";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
-import { buildTree, serviceColor, type Span } from "./tree";
+import { buildTree, serviceColor, type Span, type TraceLog } from "./tree";
 import Waterfall from "./waterfall";
 
 // The trace_id_ts lookup narrows the Timestamp range so the main table scan stays small.
 const SPANS_SQL = `
 WITH (SELECT (min(Start), max(End)) FROM otel_traces_trace_id_ts WHERE TraceId = {id:String}) AS b
 SELECT SpanId, ParentSpanId, ServiceName, SpanName, SpanKind, StatusCode, StatusMessage, Duration,
-  toUnixTimestamp64Milli(Timestamp) AS StartMs,
+  toUnixTimestamp64Micro(Timestamp) / 1000 AS StartMs, -- fractional ms so log offsets line up
   toUnixTimestamp64Nano(Timestamp) - min(toUnixTimestamp64Nano(Timestamp)) OVER () AS StartNs,
   SpanAttributes, ResourceAttributes,
   Events.Name AS EventNames,
@@ -22,6 +22,17 @@ SELECT SpanId, ParentSpanId, ServiceName, SpanName, SpanKind, StatusCode, Status
 FROM otel_traces
 WHERE TraceId = {id:String}
   AND Timestamp BETWEEN b.1 - INTERVAL 1 MINUTE AND b.2 + INTERVAL 1 MINUTE`;
+
+// Logs can trail the last span slightly (async appenders), hence the margin.
+const LOG_LIMIT = 1000;
+const LOGS_SQL = `
+SELECT toUnixTimestamp64Micro(Timestamp) / 1000 AS ms, SpanId, SeverityNumber, ServiceName, Body
+FROM otel_logs
+WHERE TraceId = {id:String}
+  AND Timestamp BETWEEN fromUnixTimestamp64Milli({from:Int64}) - INTERVAL 1 MINUTE
+                    AND fromUnixTimestamp64Milli({to:Int64}) + INTERVAL 1 MINUTE
+ORDER BY Timestamp
+LIMIT ${LOG_LIMIT}`;
 
 export async function generateMetadata(): Promise<Metadata> {
   const { trace, common } = await getDictionary();
@@ -70,6 +81,12 @@ async function TraceView({
   const root = spans[0];
   const services = [...new Set(spans.map((s) => s.ServiceName))];
   const totalNs = Math.max(...spans.map((s) => s.StartNs + s.Duration));
+  const startMs = Math.min(...spans.map((s) => s.StartMs));
+  const logs = await query<TraceLog>(LOGS_SQL, {
+    id,
+    from: Math.floor(startMs),
+    to: Math.ceil(startMs + totalNs / 1e6),
+  });
   const errors = spans.filter((s) => s.StatusCode === "Error").length;
   const num = new Intl.NumberFormat(locale);
   const ms = new Intl.NumberFormat(locale, { style: "unit", unit: "millisecond", maximumFractionDigits: 2 });
@@ -108,7 +125,17 @@ async function TraceView({
           </span>
         ))}
       </div>
-      <Waterfall spans={spans} services={services} totalNs={totalNs} t={t} locale={locale} />
+      <Waterfall
+        spans={spans}
+        services={services}
+        totalNs={totalNs}
+        logs={logs}
+        logLimit={LOG_LIMIT}
+        startMs={startMs}
+        logsHref={`/${locale}/logs?traceId=${id}&range=24h`}
+        t={t}
+        locale={locale}
+      />
     </div>
   );
 }

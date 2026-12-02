@@ -18,6 +18,13 @@ export const en = {
   maxMs: "Max (ms)",
   errorRate: "Error rate",
   highErrors: "High errors",
+  recentLogs: "Recent warnings & errors",
+  viewAllLogs: "View all logs",
+  noRecentLogs: "No warnings or errors in this period",
+  time: "Time",
+  level: "Level",
+  message: "Message",
+  openTrace: "Open transaction profile",
 };
 
 export const ko: typeof en = {
@@ -39,4 +46,11 @@ export const ko: typeof en = {
   maxMs: "최대 (ms)",
   errorRate: "에러율",
   highErrors: "에러 많음",
+  recentLogs: "최근 경고·에러 로그",
+  viewAllLogs: "전체 로그 보기",
+  noRecentLogs: "이 기간에 경고나 에러가 없습니다",
+  time: "시각",
+  level: "레벨",
+  message: "메시지",
+  openTrace: "트랜잭션 프로파일 열기",
 };

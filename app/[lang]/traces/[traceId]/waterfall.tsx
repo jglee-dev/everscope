@@ -3,24 +3,33 @@
 import { useState } from "react";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
-import { serviceColor, type Span } from "./tree";
+import { levelClass, minSeverity } from "@/lib/severity";
+import { logsBySpan, serviceColor, type Span, type TraceLog } from "./tree";
+import TraceLogs from "./trace-logs";
 
 type Props = {
   spans: (Span & { depth: number })[];
   services: string[];
   totalNs: number;
+  logs: TraceLog[];
+  logLimit: number;
+  startMs: number;
+  logsHref: string;
   t: Dictionary["trace"];
   locale: Locale;
 };
 
-export default function Waterfall({ spans, services, totalNs, t, locale }: Props) {
+export default function Waterfall({ spans, services, totalNs, logs, logLimit, startMs, logsHref, t, locale }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = spans.find((s) => s.SpanId === selectedId);
   const ms = new Intl.NumberFormat(locale, { style: "unit", unit: "millisecond", maximumFractionDigits: 2 });
   const pct = (ns: number) => `${(ns / (totalNs || 1)) * 100}%`;
+  const logStats = logsBySpan(logs);
+  const num = new Intl.NumberFormat(locale);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] items-start">
+    // Detail spans both rows on lg; the 1fr second row absorbs its extra height, so a tall detail never pushes the logs down.
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr] items-start">
       <section className="rounded-lg border border-black/10 dark:border-white/10 min-w-0">
         <h2 className="px-3 py-2 text-sm font-medium border-b border-black/10 dark:border-white/10">{t.waterfall}</h2>
         <ul>
@@ -32,15 +41,21 @@ export default function Waterfall({ spans, services, totalNs, t, locale }: Props
                   type="button"
                   onClick={() => setSelectedId(s.SpanId)}
                   aria-pressed={s.SpanId === selectedId}
-                  className={`w-full grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_5rem] items-center gap-2 px-3 py-1 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 ${
+                  className={`w-full grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_1.75rem_4.5rem] sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_2.5rem_5rem] items-center gap-2 px-3 py-1 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 ${
                     s.SpanId === selectedId ? "bg-sky-500/10" : ""
                   }`}
                 >
                   <span className="truncate" style={{ paddingLeft: `${s.depth * 12}px` }} title={s.SpanName}>
-                    <span className={`inline-block size-2 rounded-sm mr-1.5 ${serviceColor(services, s.ServiceName)}`} />
+                    <span
+                      className={`inline-block size-2 rounded-sm mr-1.5 ${serviceColor(services, s.ServiceName)}`}
+                    />
                     {isError && (
                       <>
-                        <span className="text-red-600 dark:text-red-400 font-bold mr-1" title={t.error} aria-hidden="true">
+                        <span
+                          className="text-red-600 dark:text-red-400 font-bold mr-1"
+                          title={t.error}
+                          aria-hidden="true"
+                        >
                           !
                         </span>
                         <span className="sr-only">{t.error} </span>
@@ -56,6 +71,7 @@ export default function Waterfall({ spans, services, totalNs, t, locale }: Props
                       style={{ left: pct(s.StartNs), width: pct(s.Duration), minWidth: 2 }}
                     />
                   </span>
+                  <LogBadge stats={logStats.get(s.SpanId)} label={t.logCount} num={num} />
                   <span className="text-right tabular-nums">{ms.format(s.Duration / 1e6)}</span>
                 </button>
               </li>
@@ -63,10 +79,53 @@ export default function Waterfall({ spans, services, totalNs, t, locale }: Props
           })}
         </ul>
       </section>
-      <section className="rounded-lg border border-black/10 dark:border-white/10 p-3 text-sm min-w-0 lg:sticky lg:top-4">
-        {selected ? <SpanDetail span={selected} t={t} locale={locale} ms={ms} /> : <p className="opacity-60">{t.selectSpan}</p>}
+      <section className="rounded-lg border border-black/10 dark:border-white/10 p-3 text-sm min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        {selected ? (
+          <SpanDetail span={selected} t={t} locale={locale} ms={ms} />
+        ) : (
+          <p className="opacity-60">{t.selectSpan}</p>
+        )}
       </section>
+      <div className="min-w-0 lg:col-start-1">
+        <TraceLogs
+          logs={logs}
+          logLimit={logLimit}
+          startMs={startMs}
+          spanNames={new Map(spans.map((s) => [s.SpanId, s.SpanName]))}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          logsHref={logsHref}
+          t={t}
+          locale={locale}
+        />
+      </div>
     </div>
+  );
+}
+
+// Count of a span's logs, colored by its worst level so warnings and errors stand out.
+function LogBadge({
+  stats,
+  label,
+  num,
+}: {
+  stats?: { n: number; max: number };
+  label: string;
+  num: Intl.NumberFormat;
+}) {
+  if (!stats) return <span />;
+  const color =
+    stats.max >= minSeverity.error
+      ? levelClass.error
+      : stats.max >= minSeverity.warn
+        ? levelClass.warn
+        : "bg-black/5 dark:bg-white/10";
+  const text = label.replace("{n}", num.format(stats.n));
+  return (
+    <span title={text} className={`justify-self-end rounded px-1 tabular-nums font-medium ${color}`}>
+      <span aria-hidden="true">{num.format(stats.n)}</span>
+      <span className="sr-only">{text}</span>
+    </span>
   );
 }
 
@@ -120,7 +179,9 @@ function SpanDetail({
               return (
                 <li key={i} className="space-y-1">
                   <p className="text-xs">
-                    <span className={name === "exception" ? "text-red-600 dark:text-red-400 font-medium" : "font-medium"}>
+                    <span
+                      className={name === "exception" ? "text-red-600 dark:text-red-400 font-medium" : "font-medium"}
+                    >
                       {name}
                     </span>{" "}
                     <span className="opacity-60 tabular-nums">{time.format(span.EventTimesMs[i])}</span>

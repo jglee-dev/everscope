@@ -8,6 +8,7 @@ import AutoRefresh from "@/components/auto-refresh";
 import LineChart from "./_charts/line-chart";
 import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
+import RecentLogs from "./recent-logs";
 
 // Bucket size scales with the range so each chart has ~30-72 points.
 const RANGES = {
@@ -78,6 +79,9 @@ function ServiceDetail({ service, range, locale, dict }: Props) {
       <XView service={service} locale={locale} t={dict.xview} />
       <Suspense fallback={loading}>
         <Endpoints service={service} range={range} locale={locale} dict={dict} />
+      </Suspense>
+      <Suspense fallback={loading}>
+        <RecentLogs service={service} range={range} seconds={RANGES[range].seconds} locale={locale} dict={dict} />
       </Suspense>
       <Suspense fallback={loading}>
         <RuntimeMetrics service={service} locale={locale} t={dict.runtime} />

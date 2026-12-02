@@ -1,4 +1,6 @@
 // Strings for the trace screen. Keep en and ko in the same shape.
+import * as logs from "./logs";
+
 export const en = {
   title: "Transaction profile",
   traceId: "Trace ID",
@@ -28,6 +30,14 @@ export const en = {
   events: "Events",
   spanAttributes: "Span attributes",
   resourceAttributes: "Resource attributes",
+  logs: "Logs",
+  levels: logs.en.levels,
+  noLogs: "No logs were recorded for this trace.",
+  onlySelectedSpan: "Only selected span",
+  openInLogExplorer: "Open in log explorer",
+  logCount: "{n} logs",
+  logsTruncated: "Showing the first {n} logs only.",
+  selectLogSpan: "Select this log's span",
 };
 
 export const ko: typeof en = {
@@ -59,4 +69,12 @@ export const ko: typeof en = {
   events: "이벤트",
   spanAttributes: "스팬 속성",
   resourceAttributes: "리소스 속성",
+  logs: "로그",
+  levels: logs.ko.levels,
+  noLogs: "이 트레이스에 기록된 로그가 없습니다.",
+  onlySelectedSpan: "선택한 스팬만",
+  openInLogExplorer: "로그 탐색기에서 열기",
+  logCount: "로그 {n}건",
+  logsTruncated: "처음 {n}건의 로그만 표시합니다.",
+  selectLogSpan: "이 로그의 스팬 선택",
 };

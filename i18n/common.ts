@@ -3,6 +3,9 @@
 export const en = {
   appName: "everscope",
   language: "Language",
+  theme: "Theme",
+  themeNames: { system: "System", light: "Light", dark: "Dark" },
+  nav: { dashboard: "Dashboard", logs: "Logs" },
   localeNames: { ko: "한국어", en: "English" },
   loading: "Loading…",
   noData: "No data yet",
@@ -17,6 +20,9 @@ export const en = {
 export const ko: typeof en = {
   appName: "everscope",
   language: "언어",
+  theme: "테마",
+  themeNames: { system: "시스템", light: "라이트", dark: "다크" },
+  nav: { dashboard: "대시보드", logs: "로그" },
   localeNames: { ko: "한국어", en: "English" },
   loading: "불러오는 중…",
   noData: "아직 데이터가 없습니다",
