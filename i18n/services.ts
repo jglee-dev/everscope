@@ -10,7 +10,7 @@ export const en = {
     p95: "p95 (ms)",
     errorRate: "Error rate",
     errors: "Errors",
-    instances: "Instances (healthy/total)",
+    instances: "Instances OK",
   },
   health: "Service health",
   tps: "TPS",
@@ -22,6 +22,7 @@ export const en = {
   instanceIs: "{instance} {status}",
   instanceCount: "Instances {healthy}/{total} healthy",
   moreInstances: "+{n} more",
+  moreServices: "+{n} more services (pick one in the header)",
 };
 
 export const ko: typeof en = {
@@ -35,7 +36,7 @@ export const ko: typeof en = {
     p95: "p95 (ms)",
     errorRate: "에러율",
     errors: "에러 수",
-    instances: "인스턴스 (정상/전체)",
+    instances: "정상 인스턴스",
   },
   health: "서비스 상태",
   tps: "TPS",
@@ -47,4 +48,5 @@ export const ko: typeof en = {
   instanceIs: "{instance} {status}",
   instanceCount: "인스턴스 {healthy}/{total} 정상",
   moreInstances: "외 {n}개",
+  moreServices: "외 서비스 {n}개 (상단에서 선택)",
 };

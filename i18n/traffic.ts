@@ -7,6 +7,7 @@ export const en = {
   avg: "Avg",
   max: "Max",
   noData: "No data yet",
+  legend: "Services",
 };
 
 export const ko: typeof en = {
@@ -17,4 +18,5 @@ export const ko: typeof en = {
   avg: "평균",
   max: "최대",
   noData: "아직 데이터가 없습니다",
+  legend: "서비스",
 };

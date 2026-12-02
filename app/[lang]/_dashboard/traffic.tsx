@@ -5,8 +5,6 @@ import LineChart from "@/app/[lang]/services/[service]/_charts/line-chart";
 import { serviceColor } from "@/lib/service-color";
 
 const STEP = 30;
-// ~ rendered px width of one chart in a 3-column row, so 10px tick text renders at about 11px.
-const CHART_W = 330;
 
 type Row = { service: string; t: number; n: number; errors: number; p95: number };
 
@@ -31,18 +29,32 @@ export default async function TrafficPanel({ locale, t }: { locale: Locale; t: D
   const series = (f: (r: Row) => number) =>
     services.map((name) => ({ name, className: serviceColor(name).stroke, values: byService.get(name)!.map(f) }));
   const labels = { avg: t.avg, max: t.max };
+  const chart = { times, locale, labels, fill: true, legend: false, className: "h-44 [@media(min-width:80rem)_and_(min-height:760px)]:h-full rounded-lg border border-black/10 px-3 py-2 dark:border-white/10" };
 
   return (
-    <section aria-labelledby="traffic-heading" className="space-y-2">
-      <h2 id="traffic-heading" className="text-base font-semibold">{t.heading}</h2>
+    <section aria-labelledby="traffic-heading" className="flex shrink-0 flex-col gap-1.5 [@media(min-width:80rem)_and_(min-height:760px)]:h-[clamp(7.5rem,22vh-3rem,14rem)]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <h2 id="traffic-heading" className="text-sm font-semibold">{t.heading}</h2>
+        {/* One legend for all three charts; colours match the X-View legend. */}
+        <ul aria-label={t.legend} className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs opacity-80">
+          {services.map((name) => (
+            <li key={name} className="flex items-center gap-1">
+              <svg width="12" height="4" aria-hidden="true">
+                <line x1="0" y1="2" x2="12" y2="2" strokeWidth="3" className={serviceColor(name).stroke} />
+              </svg>
+              {name}
+            </li>
+          ))}
+        </ul>
+      </div>
       {!rows.some((r) => r.n > 0) ? (
         <p className="text-sm opacity-60">{t.noData}</p>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-3">
-          <LineChart title={t.tpsChart} times={times} locale={locale} labels={labels} width={CHART_W} series={series((r) => r.n / STEP)} />
+        <div className="grid min-h-0 flex-1 gap-3 sm:grid-cols-3">
+          <LineChart title={t.tpsChart} {...chart} series={series((r) => r.n / STEP)} />
           {/* Empty buckets have no latency: NaN leaves a gap instead of dropping to 0. */}
-          <LineChart title={t.p95Chart} times={times} locale={locale} labels={labels} width={CHART_W} series={series((r) => (r.n ? r.p95 : NaN))} />
-          <LineChart title={t.errorsChart} times={times} locale={locale} labels={labels} width={CHART_W} series={series((r) => (r.errors * 60) / STEP)} />
+          <LineChart title={t.p95Chart} {...chart} series={series((r) => (r.n ? r.p95 : NaN))} />
+          <LineChart title={t.errorsChart} {...chart} series={series((r) => (r.errors * 60) / STEP)} />
         </div>
       )}
     </section>

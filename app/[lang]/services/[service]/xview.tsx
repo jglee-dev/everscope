@@ -8,7 +8,17 @@ import type { Dictionary } from "@/i18n/dictionary";
 import { serviceColor } from "@/lib/service-color";
 
 // service omitted = all services (dashboard).
-export type XViewProps = { service?: string; instance?: string; locale: Locale; t: Dictionary["xview"]; height?: number };
+export type XViewProps = {
+  service?: string;
+  instance?: string;
+  locale: Locale;
+  t: Dictionary["xview"];
+  height?: number;
+  /** Replaces the section's default border/padding classes (e.g. to make it a flex column that fills a grid cell). */
+  className?: string;
+  /** When set, the canvas fills a box with these classes (which must give it a height) instead of using `height`. */
+  canvasBoxClassName?: string;
+};
 
 type Point = { service: string; instance: string; traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
 type Range = { t0: number; t1: number; d0: number; d1: number };
@@ -47,7 +57,9 @@ function scales(w: number, h: number, now: number, yMax: number) {
   };
 }
 
-export default function XView({ service, instance, locale, t, height = 288 }: XViewProps) {
+const SECTION = "rounded-lg border border-zinc-200 p-4 dark:border-zinc-800";
+
+export default function XView({ service, instance, locale, t, height = 288, className = SECTION, canvasBoxClassName }: XViewProps) {
   const all = service === undefined;
   // Legend toggles colour by service (all services) or by instance (one service, no instance chosen).
   const legend = all || !instance;
@@ -261,11 +273,29 @@ export default function XView({ service, instance, locale, t, height = 288 }: XV
   const timeFmt = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
   const summary = fill(t.summary, { points: numFmt.format(stats.points), errors: numFmt.format(stats.errors) });
 
+  const canvas = (cls: string, h?: number) => (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label={fill(t.ariaLabel, { service: service ?? t.allServices, points: stats.points, errors: stats.errors })}
+      style={h === undefined ? undefined : { height: h }}
+      className={`w-full cursor-crosshair touch-none select-none ${cls}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => (drag.current = null)}
+    />
+  );
+
+  // Filling a cell (dashboard), the header is tighter so it stays on one row next to the legend.
+  const button = `rounded border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800 ${canvasBoxClassName ? "px-2 py-0.5 text-xs" : "px-3 py-1"}`;
+
   return (
-    <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+    <section className={className}>
+      <div className={`flex flex-wrap items-center gap-x-4 text-sm ${canvasBoxClassName ? "mb-1 gap-y-1" : "mb-2 gap-y-2"}`}>
         <h2 className="text-base font-semibold">{t.title}</h2>
-        <span className="text-zinc-500 dark:text-zinc-400">{t.window}</span>
+        {/* Compact (dashboard): the window label yields its row space below 90rem so the buttons don't wrap. */}
+        <span className={`text-zinc-500 dark:text-zinc-400 ${canvasBoxClassName ? "sr-only min-[90rem]:not-sr-only" : ""}`}>{t.window}</span>
         <span>{summary}</span>
         <span className="flex flex-wrap items-center gap-3 text-zinc-500 dark:text-zinc-400">
           {legend ? (
@@ -306,7 +336,7 @@ export default function XView({ service, instance, locale, t, height = 288 }: XV
         <button
           type="button"
           onClick={selectAll}
-          className="ml-auto rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          className={`ml-auto ${button}`}
         >
           {t.selectAll}
         </button>
@@ -314,7 +344,7 @@ export default function XView({ service, instance, locale, t, height = 288 }: XV
           type="button"
           onClick={() => setPaused((p) => !p)}
           aria-pressed={paused}
-          className="rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          className={button}
         >
           {paused ? t.resume : t.pause}
         </button>
@@ -324,24 +354,15 @@ export default function XView({ service, instance, locale, t, height = 288 }: XV
           {t.loadError}
         </p>
       )}
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label={fill(t.ariaLabel, { service: service ?? t.allServices, points: stats.points, errors: stats.errors })}
-        style={{ height }}
-        className="w-full cursor-crosshair touch-none select-none"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => (drag.current = null)}
-      />
+      {canvasBoxClassName ? <div className={`relative ${canvasBoxClassName}`}>{canvas("absolute inset-0 h-full")}</div> : canvas("", height)}
       <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
         {paused ? `${t.paused} · ` : ""}
         {t.hint}
       </p>
 
       {range && (
-        <div className="mt-4">
+        // Filling a fixed-height cell, the list scrolls inside it instead of pushing the canvas out.
+        <div className={canvasBoxClassName ? "mt-2 max-h-1/2 shrink-0 overflow-y-auto" : "mt-4"}>
           <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium">{fill(t.selected, { count: numFmt.format(selected.length) })}</span>
             {selected.length > MAX_ROWS && (

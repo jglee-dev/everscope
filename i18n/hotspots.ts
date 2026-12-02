@@ -18,6 +18,7 @@ export const en = {
   noSlow: "Not enough calls yet",
   slowestOn: "slowest: {instance}",
   mostlyOn: "mostly {instance}",
+  viewInLogs: "View in logs",
 };
 
 export const ko: typeof en = {
@@ -39,4 +40,5 @@ export const ko: typeof en = {
   noSlow: "아직 호출이 충분하지 않습니다",
   slowestOn: "최장 호출: {instance}",
   mostlyOn: "주로 {instance}",
+  viewInLogs: "로그에서 보기",
 };

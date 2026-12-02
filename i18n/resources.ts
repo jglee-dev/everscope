@@ -11,6 +11,8 @@ export const en = {
   ofLimit: "{used} / {limit}",
   status: { ok: "Normal", warn: "Warning", crit: "Critical" },
   noData: "No data",
+  instance: "Instance",
+  more: "+{n} more instances (see each service page)",
   unknownInstance: "(no instance id)",
   empty: "No runtime metrics in the last 5 minutes. Only JVM and Node.js agents report them.",
 };
@@ -27,6 +29,8 @@ export const ko: typeof en = {
   ofLimit: "{used} / {limit}",
   status: { ok: "정상", warn: "경고", crit: "위험" },
   noData: "데이터 없음",
+  instance: "인스턴스",
+  more: "외 인스턴스 {n}개 (각 서비스 화면에서 확인)",
   unknownInstance: "(인스턴스 ID 없음)",
   empty: "최근 5분 동안 런타임 지표가 없습니다. JVM과 Node.js 에이전트만 수집합니다.",
 };

@@ -71,7 +71,7 @@ const errPct = (e: number, n: number) => (n ? (e * 100) / n : 0);
 export async function KpiTiles({ locale, t, common }: Props) {
   const [rows, instances] = await Promise.all([loadStats(), loadInstances()]);
   const all = rows.find((r) => r.total);
-  if (!all || all.n === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
+  if (!all || all.n === 0) return <p className="py-4 text-center text-sm opacity-60">{common.noData}</p>;
 
   const err = errPct(all.e, all.n);
   const perr = all.pn ? errPct(all.pe, all.pn) : null;
@@ -97,17 +97,19 @@ export async function KpiTiles({ locale, t, common }: Props) {
   ];
 
   return (
-    <ul aria-label={t.kpi.label} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <ul aria-label={t.kpi.label} className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
       {tiles.map((k) => {
         const s = k.status ?? "normal";
         return (
-          <li key={k.label} className={`rounded-lg border p-3 ${TILE[s]}`}>
-            <div className="flex items-baseline justify-between gap-2 text-xs opacity-70">
-              <span>{k.label}</span>
-              {s !== "normal" && <span className={`font-semibold ${TEXT[s]}`}>{t.status[s]}</span>}
+          <li key={k.label} className={`min-w-0 rounded-lg border px-2.5 py-1.5 ${TILE[s]}`}>
+            <div className="flex items-baseline justify-between gap-1.5 text-[11px] leading-4">
+              <span className="truncate opacity-70" title={k.label}>{k.label}</span>
+              {s !== "normal" && <span className={`shrink-0 font-semibold ${TEXT[s]}`}>{t.status[s]}</span>}
             </div>
-            <div className={`mt-1 text-2xl font-semibold tabular-nums ${TEXT[s]}`}>{k.value}</div>
-            <Delta cur={k.cur} prev={k.prev} locale={locale} t={t} />
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={`text-xl leading-7 font-semibold tabular-nums ${TEXT[s]}`}>{k.value}</span>
+              <Delta cur={k.cur} prev={k.prev} locale={locale} t={t} />
+            </div>
           </li>
         );
       })}
@@ -117,13 +119,13 @@ export async function KpiTiles({ locale, t, common }: Props) {
 
 function Delta({ cur, prev, locale, t }: { cur: number; prev: number | null; locale: Locale; t: Props["t"] }) {
   // No baseline window, or 0 -> 0: nothing to compare.
-  if (prev === null || (prev === 0 && cur === 0)) return <div className="h-4" />;
+  if (prev === null || (prev === 0 && cur === 0)) return null;
   const f = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
   const text = prev === 0 ? t.new : f.format(Math.abs(cur - prev) / prev);
   return (
-    <div className="h-4 text-xs tabular-nums opacity-60" title={t.vsPrev}>
+    <span className="shrink-0 text-xs tabular-nums opacity-60" title={t.vsPrev}>
       {cur >= prev ? "▲" : "▼"} {text} <span className="sr-only">{t.vsPrev}</span>
-    </div>
+    </span>
   );
 }
 
@@ -153,7 +155,7 @@ export async function HealthCards({ locale, t, common }: Props) {
       return { name: r.name, tps: r.n / WINDOW, p95, err, silent, insts, ...card };
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status] || b.err - a.err || b.p95 - a.p95);
-  if (cards.length === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
+  if (cards.length === 0) return <p className="py-4 text-center text-sm opacity-60">{common.noData}</p>;
 
   const series = new Map<string, number[]>();
   for (const b of buckets) {
@@ -164,72 +166,79 @@ export async function HealthCards({ locale, t, common }: Props) {
   const n1 = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
 
+  // Worst first, so whatever the cap cuts is the healthiest.
   return (
-    <section aria-labelledby="health-title">
-      <h2 id="health-title" className="mb-2 text-base font-semibold">{t.health}</h2>
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map((c) => (
-          <li key={c.name} className={`rounded-lg border p-3 ${TILE[c.status]}`}>
-            <div className="flex items-center justify-between gap-2">
-              <Link
-                href={`/${locale}/services/${encodeURIComponent(c.name)}`}
-                className="truncate font-medium hover:underline"
-              >
+    <section aria-labelledby="health-title" className="flex min-h-0 flex-col">
+      <h2 id="health-title" className="mb-0.5 text-sm font-semibold">{t.health}</h2>
+      <ul className="-mx-1 min-h-0 space-y-1 overflow-y-auto px-1">
+        {cards.slice(0, SHOWN_SERVICES).map((c) => (
+          <li key={c.name} className={`rounded-md border px-2 py-0.5 ${TILE[c.status]}`}>
+            <div className="flex min-w-0 items-center gap-1.5 text-sm">
+              <span className={`size-2 shrink-0 rounded-full ${DOT[c.status]}`} aria-hidden />
+              <Link href={`/${locale}/services/${encodeURIComponent(c.name)}`} className="min-w-0 truncate font-medium hover:underline">
                 {c.name}
               </Link>
-              <span className={`flex min-w-0 items-center gap-1.5 text-xs font-medium ${TEXT[c.status]}`}>
-                <span className={`size-2 shrink-0 rounded-full ${DOT[c.status]}`} aria-hidden />
-                <span className="truncate">
-                  {c.silent ? t.noTraffic : c.culprit ? t.instanceIs.replace("{instance}", c.culprit).replace("{status}", t.status[c.status]) : t.status[c.status]}
-                </span>
-              </span>
+              {c.insts.length > 0 && <Instances locale={locale} t={t} service={c.name} insts={c.insts} />}
+              {/* The culprit instance gets its own full-width line below; long pod ids would be cut here. */}
+              {(c.silent || !c.culprit) && (
+                <span className={`ml-auto shrink-0 text-xs font-medium ${TEXT[c.status]}`}>{c.silent ? t.noTraffic : t.status[c.status]}</span>
+              )}
             </div>
-            <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
-              <Stat label={t.tps} value={n1.format(c.tps)} />
-              <Stat label={t.p95} value={`${n0.format(c.p95)} ${common.ms}`} warn={TEXT[status(0, c.p95)]} />
-              <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0)]} />
-            </dl>
-            <Sparkline values={series.get(c.name) ?? Array(BUCKETS).fill(0)} />
-            {c.insts.length > 0 && <Instances locale={locale} t={t} service={c.name} insts={c.insts} />}
+            {!c.silent && c.culprit && (
+              <p className={`truncate text-xs leading-tight font-medium ${TEXT[c.status]}`} title={c.culprit}>
+                {t.instanceIs.replace("{instance}", c.culprit).replace("{status}", t.status[c.status])}
+              </p>
+            )}
+            <div className="flex items-center gap-3 text-xs">
+              <dl className="flex gap-3">
+                <Stat label={t.tps} value={n1.format(c.tps)} />
+                <Stat label={t.p95} value={`${n0.format(c.p95)} ${common.ms}`} warn={TEXT[status(0, c.p95)]} />
+                <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0)]} />
+              </dl>
+              <Sparkline values={series.get(c.name) ?? Array(BUCKETS).fill(0)} />
+            </div>
           </li>
         ))}
       </ul>
+      {cards.length > SHOWN_SERVICES && (
+        <p className="mt-1 text-xs opacity-60" title={cards.slice(SHOWN_SERVICES).map((c) => c.name).join(", ")}>{t.moreServices.replace("{n}", String(cards.length - SHOWN_SERVICES))}</p>
+      )}
     </section>
   );
 }
 
-const SHOWN = 4; // shortcut: list is capped; the service page lists every instance.
+// shortcut: both lists are capped (worst first); the header selector and service pages list everything.
+const SHOWN_SERVICES = 8;
+const SHOWN = 6;
 
+/** One dot per instance (worst first), each linking to that instance; the full list is on the service page. */
 function Instances({ locale, t, service, insts }: Pick<Props, "locale" | "t"> & { service: string; insts: (InstanceRow & { status: InstanceStatus })[] }) {
   const healthy = insts.filter((i) => i.status === "normal").length;
+  const count = t.instanceCount.replace("{healthy}", String(healthy)).replace("{total}", String(insts.filter((i) => i.status !== "noData").length));
   return (
-    <div className="mt-2 border-t border-black/10 pt-2 text-xs dark:border-white/10">
-      <div className="opacity-60">{t.instanceCount.replace("{healthy}", String(healthy)).replace("{total}", String(insts.filter((i) => i.status !== "noData").length))}</div>
-      <ul className="mt-1 space-y-0.5">
-        {insts.slice(0, SHOWN).map((i) => (
-          <li key={i.id} className={`flex items-center gap-1.5 ${i.status === "noData" ? "opacity-60" : ""}`}>
-            <span className={`size-1.5 shrink-0 rounded-full ${DOT[i.status]}`} aria-hidden />
-            <Link
-              href={`/${locale}/services/${encodeURIComponent(service)}?instance=${encodeURIComponent(i.id)}`}
-              title={i.id}
-              className="min-w-0 truncate font-mono hover:underline"
-            >
-              {i.id}
-            </Link>
-            <span className={`ml-auto shrink-0 ${TEXT[i.status]}`}>{t.status[i.status]}</span>
-          </li>
-        ))}
-        {insts.length > SHOWN && <li className="opacity-60">{t.moreInstances.replace("{n}", String(insts.length - SHOWN))}</li>}
-      </ul>
-    </div>
+    <ul aria-label={count} title={count} className="flex shrink-0 items-center gap-0.5">
+      {insts.slice(0, SHOWN).map((i) => (
+        <li key={i.id} className="flex">
+          <Link
+            href={`/${locale}/services/${encodeURIComponent(service)}?instance=${encodeURIComponent(i.id)}`}
+            title={`${i.id}: ${t.status[i.status]}`}
+            aria-label={`${i.id}: ${t.status[i.status]}`}
+            className="flex size-4 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/15"
+          >
+            <span className={`size-2 rounded-full ${DOT[i.status]}`} />
+          </Link>
+        </li>
+      ))}
+      {insts.length > SHOWN && <li className="text-xs opacity-60">{t.moreInstances.replace("{n}", String(insts.length - SHOWN))}</li>}
+    </ul>
   );
 }
 
 function Stat({ label, value, warn = "" }: { label: string; value: string; warn?: string }) {
   return (
-    <div>
+    <div className="flex shrink-0 items-baseline gap-1">
       <dt className="opacity-60">{label}</dt>
-      <dd className={`text-sm font-semibold tabular-nums ${warn}`}>{value}</dd>
+      <dd className={`font-semibold tabular-nums ${warn}`}>{value}</dd>
     </div>
   );
 }
@@ -241,7 +250,7 @@ function Sparkline({ values }: { values: number[] }) {
   const points = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 2 - (v / max) * (h - 4)}`).join(" ");
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden
-      className="mt-2 h-8 w-full text-sky-600 dark:text-sky-400">
+      className="h-4 min-w-6 flex-1 text-sky-600 dark:text-sky-400">
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
     </svg>
   );

@@ -40,7 +40,7 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
         SELECT TraceId, argMin(Body, Timestamp) AS body FROM otel_logs
         WHERE Timestamp >= now() - INTERVAL 5 MINUTE AND SeverityNumber >= ${minSeverity.error} AND TraceId != ''
         GROUP BY TraceId) AS l ON l.TraceId = r.traceId
-      ORDER BY t DESC LIMIT 8`),
+      ORDER BY t DESC LIMIT ${RECENT}`),
   ]);
 
   const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
@@ -49,26 +49,26 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
   const svc = (s: string) => `/${locale}/services/${encodeURIComponent(s)}`;
   const inst = (s: string, i: string, label = i) =>
     i && (
-      <Link href={`${svc(s)}?instance=${encodeURIComponent(i)}`} title={label} className="block text-[11px] break-all whitespace-normal text-black/50 hover:underline dark:text-white/50">
+      <Link href={`${svc(s)}?instance=${encodeURIComponent(i)}`} title={label} className="block truncate text-[11px] leading-[13px] text-black/60 hover:underline dark:text-white/60">
         {label}
       </Link>
     );
 
   return (
     <section aria-labelledby="hotspots-title">
-      <div className="mb-2 flex items-baseline gap-2">
-        <h2 id="hotspots-title" className="font-semibold">{t.title}</h2>
+      <div className="mb-1 flex items-baseline gap-2">
+        <h2 id="hotspots-title" className="text-sm font-semibold">{t.title}</h2>
         <span className="text-xs text-black/60 dark:text-white/60">{t.window}</span>
       </div>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-x-6 gap-y-3 [@media(min-width:80rem)_and_(min-height:760px)]:grid-cols-[1fr_1fr_1.3fr]">
         <Sub title={t.slowest} hint={t.slowestHint}>
           {slow.length === 0 ? (
             <Empty>{t.noSlow}</Empty>
           ) : (
-            <Table head={[[t.service, "w-[28%]"], [t.endpoint, ""], [t.p95, "w-[18%] text-right"], [t.calls, "w-[16%] text-right"]]}>
+            <Table head={[[t.service, "w-[32%]"], [t.endpoint, ""], [t.p95, "w-[20%] text-right"], [t.calls, "w-[15%] text-right"]]}>
               {slow.map((r) => (
                 <tr key={r.service + r.endpoint} className={ROW}>
-                  <Cell>{r.service}{inst(r.service, r.instance, t.slowestOn.replace("{instance}", r.instance))}</Cell>
+                  <Cell title={r.service}>{r.service}{inst(r.service, r.instance, t.slowestOn.replace("{instance}", r.instance))}</Cell>
                   <Cell><Link href={svc(r.service)} title={r.endpoint} className="hover:underline">{r.endpoint}</Link></Cell>
                   <Num>{n0.format(r.p95Ms)}</Num>
                   <Num>{n0.format(r.calls)}</Num>
@@ -81,10 +81,10 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
           {errs.length === 0 ? (
             <Empty ok>{t.noErrors}</Empty>
           ) : (
-            <Table head={[[t.service, "w-[28%]"], [t.endpoint, ""], [t.errors, "w-[16%] text-right"], [t.errorRate, "w-[18%] text-right"]]}>
+            <Table head={[[t.service, "w-[32%]"], [t.endpoint, ""], [t.errors, "w-[16%] text-right"], [t.errorRate, "w-[18%] text-right"]]}>
               {errs.map((r) => (
                 <tr key={r.service + r.endpoint} className={ROW}>
-                  <Cell>
+                  <Cell title={r.service}>
                     {r.service}
                     {inst(r.service, r.instance, r.instances > 1 ? t.mostlyOn.replace("{instance}", r.instance) : r.instance)}
                   </Cell>
@@ -96,17 +96,24 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
             </Table>
           )}
         </Sub>
-        <Sub title={t.recentErrors}>
+        <Sub
+          title={t.recentErrors}
+          more={
+            <Link href={`/${locale}/logs?level=error&range=15m`} className="text-blue-600 hover:underline dark:text-blue-400">
+              {t.viewInLogs}
+            </Link>
+          }
+        >
           {recent.length === 0 ? (
             <Empty ok>{t.noErrors}</Empty>
           ) : (
-            <Table head={[[t.time, "w-[22%]"], [t.service, "w-[22%]"], [t.endpoint, "w-[26%]"], [t.message, ""]]}>
+            <Table head={[[t.time, "w-[19%]"], [t.service, "w-[25%]"], [t.endpoint, "w-[31%]"], [t.message, ""]]}>
               {recent.map((r) => {
                 const href = `/${locale}/traces/${r.traceId}`;
                 return (
                   <tr key={r.traceId} className={ROW}>
                     <Cell className="tabular-nums"><Link href={href} className="hover:underline">{time.format(r.t)}</Link></Cell>
-                    <Cell>{r.service}{inst(r.service, r.instance)}</Cell>
+                    <Cell title={r.service}>{r.service}{inst(r.service, r.instance)}</Cell>
                     <Cell><Link href={href} title={r.endpoint} className="hover:underline">{r.endpoint}</Link></Cell>
                     <Cell className="text-red-600 dark:text-red-400" title={r.message}>{r.message || "—"}</Cell>
                   </tr>
@@ -121,13 +128,16 @@ export default async function HotspotsPanel({ locale, t }: { locale: Locale; t: 
 }
 
 const ROW = "border-t border-black/10 dark:border-white/10";
+// shortcut: recent errors are capped to keep the dashboard on one screen; the logs page has the rest.
+const RECENT = 5;
 
-function Sub({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Sub({ title, hint, more, children }: { title: string; hint?: string; more?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <h3 className="mb-1 text-sm font-medium">
-        {title}
-        {hint && <span className="ml-2 text-xs font-normal text-black/50 dark:text-white/50">{hint}</span>}
+      <h3 className="flex items-baseline gap-2 text-sm font-medium">
+        <span className="shrink-0">{title}</span>
+        {hint && <span className="truncate text-xs font-normal text-black/60 dark:text-white/60">{hint}</span>}
+        {more && <span className="ml-auto shrink-0 text-xs font-normal">{more}</span>}
       </h3>
       {children}
     </div>
@@ -137,11 +147,11 @@ function Sub({ title, hint, children }: { title: string; hint?: string; children
 // head: [label, th classes (width/alignment)] per column; table-fixed so long cells truncate.
 function Table({ head, children }: { head: [string, string][]; children: React.ReactNode }) {
   return (
-    <table className="w-full table-fixed text-xs">
+    <table className="w-full table-fixed text-xs leading-4">
       <thead className="text-left text-black/60 dark:text-white/60">
         <tr>
           {head.map(([h, c]) => (
-            <th key={h} scope="col" className={`px-1.5 py-1 font-medium ${c}`}>{h}</th>
+            <th key={h} scope="col" className={`px-1.5 py-0.5 align-bottom font-medium ${c}`}>{h}</th>
           ))}
         </tr>
       </thead>
@@ -151,16 +161,16 @@ function Table({ head, children }: { head: [string, string][]; children: React.R
 }
 
 function Cell({ className = "", title, children }: { className?: string; title?: string; children: React.ReactNode }) {
-  return <td title={title} className={`truncate px-1.5 py-1 ${className}`}>{children}</td>;
+  return <td title={title} className={`truncate px-1.5 py-0.5 ${className}`}>{children}</td>;
 }
 
 function Num({ className = "", children }: { className?: string; children: React.ReactNode }) {
-  return <td className={`px-1.5 py-1 text-right tabular-nums ${className}`}>{children}</td>;
+  return <td className={`px-1.5 py-0.5 text-right tabular-nums ${className}`}>{children}</td>;
 }
 
 function Empty({ ok, children }: { ok?: boolean; children: React.ReactNode }) {
   return (
-    <p className={`py-6 text-center text-sm ${ok ? "text-emerald-700 dark:text-emerald-400" : "text-black/60 dark:text-white/60"}`}>
+    <p className={`py-3 text-center text-sm ${ok ? "text-emerald-700 dark:text-emerald-400" : "text-black/60 dark:text-white/60"}`}>
       {ok && <span aria-hidden="true">✓ </span>}
       {children}
     </p>

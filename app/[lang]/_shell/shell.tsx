@@ -81,8 +81,9 @@ export default function Shell({ locale, appName, t, nav, header, children }: Pro
         </nav>
       </aside>
 
-      {/* inert keeps focus and screen readers inside the open drawer. */}
-      <div className="flex min-w-0 flex-1 flex-col" inert={open}>
+      {/* inert keeps focus and screen readers inside the open drawer.
+          A page marked data-fit-screen (the dashboard) gets the full width and, on large screens, exactly the viewport height. */}
+      <div className="flex min-w-0 flex-1 flex-col [@media(min-width:80rem)_and_(min-height:760px)]:has-[[data-fit-screen]]:h-dvh" inert={open}>
         <header className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 border-b border-black/10 px-4 py-2 dark:border-white/10 lg:px-6">
           <button
             ref={menuButton}
@@ -98,7 +99,7 @@ export default function Shell({ locale, appName, t, nav, header, children }: Pro
           </button>
           {header}
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-6 has-[[data-fit-screen]]:max-w-none has-[[data-fit-screen]]:py-3 [@media(min-width:80rem)_and_(min-height:760px)]:has-[[data-fit-screen]]:min-h-0">{children}</main>
       </div>
     </div>
   );
