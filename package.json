@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test"
+    "test": "node --test",
+    "samples": "docker compose up -d --build",
+    "samples:down": "docker compose down"
   },
   "dependencies": {
     "@opentelemetry/api-logs": "^0.223.0",

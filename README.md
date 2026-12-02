@@ -12,7 +12,7 @@ OpenTelemetry 기반 APM 대시보드 (제니퍼 스타일). Node / Next / Java 
 
 ```bash
 # 1. 수집 스택 + 샘플 앱 실행 (ClickHouse, Collector, kotlin-api, node-api, 트래픽 생성기)
-docker compose up -d --build
+pnpm samples   # = docker compose up -d --build
 
 # 2. 대시보드 실행
 pnpm install
@@ -28,7 +28,7 @@ http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en
 | 서비스 상세 (차트, X-View, 엔드포인트, 런타임 지표) | `/ko/services/kotlin-api` |
 | 트랜잭션 프로파일 | X-View에서 드래그로 선택 → 목록에서 클릭 |
 
-종료: `docker compose down` (데이터까지 지우려면 `docker compose down -v`)
+종료: `pnpm samples:down` (데이터까지 지우려면 `docker compose down -v`)
 
 ### 포트
 
