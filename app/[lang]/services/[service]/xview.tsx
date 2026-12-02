@@ -1,16 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/config";
 import { isDark } from "@/lib/theme";
 import type { Dictionary } from "@/i18n/dictionary";
 import { serviceColor } from "@/lib/service-color";
+import XViewSheet, { type Point } from "./xview-sheet";
 
 // service omitted = all services (dashboard).
 export type XViewProps = {
   service?: string;
-  instance?: string;
+  /** Instance group (empty/omitted = all instances of the service). */
+  instances?: string[];
   locale: Locale;
   t: Dictionary["xview"];
   height?: number;
@@ -20,7 +21,6 @@ export type XViewProps = {
   canvasBoxClassName?: string;
 };
 
-type Point = { service: string; instance: string; traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
 type Range = { t0: number; t1: number; d0: number; d1: number };
 type Drag = { x0: number; y0: number; x1: number; y1: number };
 
@@ -28,7 +28,6 @@ const WINDOW_MS = 5 * 60_000;
 const POLL_MS = 2000;
 // Spans are stored by start time but arrive after they finish (plus exporter batching), so re-ask recent history.
 const OVERLAP_MS = 30_000;
-const MAX_ROWS = 200;
 const PAD = { left: 56, right: 12, top: 12, bottom: 24 };
 
 const LIGHT = { grid: "#e4e4e7", axis: "#71717a", dot: "rgba(37,99,235,0.65)", err: "#dc2626", sel: "rgba(37,99,235,0.12)" };
@@ -59,16 +58,20 @@ function scales(w: number, h: number, now: number, yMax: number) {
 
 const SECTION = "rounded-lg border border-zinc-200 p-4 dark:border-zinc-800";
 
-export default function XView({ service, instance, locale, t, height = 288, className = SECTION, canvasBoxClassName }: XViewProps) {
+export default function XView({ service, instances = [], locale, t, height = 288, className = SECTION, canvasBoxClassName }: XViewProps) {
   const all = service === undefined;
-  // Legend toggles colour by service (all services) or by instance (one service, no instance chosen).
-  const legend = all || !instance;
+  // Legend toggles colour by service (all services) or by instance (one service, a group or all of its instances).
+  const legend = all || instances.length !== 1;
+  // Joined so a new array with the same members doesn't refetch.
+  const group = instances.join("\n");
   const keyOf = (p: Point) => (all ? p.service : p.instance);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const points = useRef<Point[]>([]);
   const lastTs = useRef(0);
   const yMax = useRef(1000);
   const drag = useRef<Drag | null>(null);
+  // Where focus goes back to when the selection sheet closes (the list button or the canvas).
+  const opener = useRef<HTMLElement | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [selected, setSelected] = useState<Point[]>([]);
   const [stats, setStats] = useState({ points: 0, errors: 0 });
@@ -82,8 +85,8 @@ export default function XView({ service, instance, locale, t, height = 288, clas
     [all, keys],
   );
 
-  // Reset selection when navigating to another service/instance (component instance may be reused).
-  const scope = `${service ?? ""}\n${instance ?? ""}`;
+  // Reset selection when navigating to another service/instance group (component instance may be reused).
+  const scope = `${service ?? ""}\n\n${group}`;
   const [shownScope, setShownScope] = useState(scope);
   if (shownScope !== scope) {
     setShownScope(scope);
@@ -95,7 +98,7 @@ export default function XView({ service, instance, locale, t, height = 288, clas
   useEffect(() => {
     points.current = [];
     lastTs.current = 0;
-  }, [service, instance]);
+  }, [service, group]);
 
   // Polling: fetch only what's new (with overlap), dedupe by span id, drop what left the window.
   useEffect(() => {
@@ -107,7 +110,7 @@ export default function XView({ service, instance, locale, t, height = 288, clas
       try {
         const qs = new URLSearchParams({ since: String(since) });
         if (service) qs.set("service", service);
-        if (service && instance) qs.set("instance", instance);
+        if (service) for (const i of group ? group.split("\n") : []) qs.append("instance", i);
         const res = await fetch(`/api/xview?${qs}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as Point[];
@@ -134,7 +137,7 @@ export default function XView({ service, instance, locale, t, height = 288, clas
       alive = false;
       clearInterval(id);
     };
-  }, [service, instance, all, paused]);
+  }, [service, group, all, paused]);
 
   // Draw every frame so the time axis scrolls smoothly.
   useEffect(() => {
@@ -231,7 +234,8 @@ export default function XView({ service, instance, locale, t, height = 288, clas
     };
   }, [range, locale, t.unitMs, all, legend, hidden, colorOf]);
 
-  const select = (r: Range) => {
+  const select = (r: Range, from: HTMLElement) => {
+    opener.current = from;
     setRange(r);
     setSelected(
       points.current
@@ -240,9 +244,9 @@ export default function XView({ service, instance, locale, t, height = 288, clas
     );
   };
   // Keyboard/non-pointer alternative to dragging: select the whole window.
-  const selectAll = () => {
+  const selectAll = (e: React.MouseEvent<HTMLButtonElement>) => {
     const now = Date.now();
-    select({ t0: now - WINDOW_MS, t1: now, d0: 0, d1: Infinity });
+    select({ t0: now - WINDOW_MS, t1: now, d0: 0, d1: Infinity }, e.currentTarget);
   };
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -266,17 +270,17 @@ export default function XView({ service, instance, locale, t, height = 288, clas
       // Outliers are drawn pinned to the top edge, so a box touching it takes everything above.
       d1: top <= PAD.top ? Infinity : s.d(top),
     };
-    select(r);
+    select(r, c);
   };
 
   const numFmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const timeFmt = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
   const summary = fill(t.summary, { points: numFmt.format(stats.points), errors: numFmt.format(stats.errors) });
 
   const canvas = (cls: string, h?: number) => (
     <canvas
       ref={canvasRef}
       role="img"
+      tabIndex={-1}
       aria-label={fill(t.ariaLabel, { service: service ?? t.allServices, points: stats.points, errors: stats.errors })}
       style={h === undefined ? undefined : { height: h }}
       className={`w-full cursor-crosshair touch-none select-none ${cls}`}
@@ -361,85 +365,16 @@ export default function XView({ service, instance, locale, t, height = 288, clas
       </p>
 
       {range && (
-        // Filling a fixed-height cell, the list scrolls inside it instead of pushing the canvas out.
-        <div className={canvasBoxClassName ? "mt-2 max-h-1/2 shrink-0 overflow-y-auto" : "mt-4"}>
-          <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
-            <span className="font-medium">{fill(t.selected, { count: numFmt.format(selected.length) })}</span>
-            {selected.length > MAX_ROWS && (
-              <span className="text-zinc-500 dark:text-zinc-400">
-                {fill(t.capped, { shown: MAX_ROWS, count: numFmt.format(selected.length) })}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setRange(null);
-                setSelected([]);
-              }}
-              className="ml-auto rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-            >
-              {t.clear}
-            </button>
-          </div>
-          {selected.length === 0 ? (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">{t.none}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                  <tr>
-                    <th className="py-1 pr-4 font-medium">{t.colTime}</th>
-                    {all && <th className="py-1 pr-4 font-medium">{t.colService}</th>}
-                    <th className="py-1 pr-4 font-medium">{t.colInstance}</th>
-                    <th className="py-1 pr-4 font-medium">{t.colName}</th>
-                    <th className="py-1 pr-4 text-right font-medium">{t.colDuration}</th>
-                    <th className="py-1 font-medium">{t.colStatus}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.slice(0, MAX_ROWS).map((p) => (
-                    <tr key={p.spanId} className="border-b border-zinc-100 dark:border-zinc-900">
-                      <td className="py-1 pr-4 whitespace-nowrap tabular-nums">{timeFmt.format(p.ts)}</td>
-                      {all && (
-                        <td className="py-1 pr-4 whitespace-nowrap">
-                          <Link
-                            href={`/${locale}/services/${encodeURIComponent(p.service)}`}
-                            className="text-blue-600 hover:underline dark:text-blue-400"
-                          >
-                            {p.service}
-                          </Link>
-                        </td>
-                      )}
-                      <td className="py-1 pr-4 whitespace-nowrap">
-                        {p.instance ? (
-                          <Link
-                            href={`/${locale}/services/${encodeURIComponent(p.service)}?instance=${encodeURIComponent(p.instance)}`}
-                            className="text-blue-600 hover:underline dark:text-blue-400"
-                          >
-                            {p.instance}
-                          </Link>
-                        ) : (
-                          t.unknownInstance
-                        )}
-                      </td>
-                      <td className="py-1 pr-4">
-                        <Link href={`/${locale}/traces/${p.traceId}`} className="text-blue-600 hover:underline dark:text-blue-400">
-                          {p.name}
-                        </Link>
-                      </td>
-                      <td className="py-1 pr-4 text-right whitespace-nowrap tabular-nums">
-                        {numFmt.format(p.durationMs)} {t.unitMs}
-                      </td>
-                      <td className={`py-1 ${p.error ? "text-red-600 dark:text-red-400" : ""}`}>
-                        {p.error ? t.statusError : t.statusOk}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <XViewSheet
+          points={selected}
+          locale={locale}
+          t={t}
+          onClosed={() => {
+            setRange(null);
+            setSelected([]);
+            opener.current?.focus({ preventScroll: true });
+          }}
+        />
       )}
     </section>
   );

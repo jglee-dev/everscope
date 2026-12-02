@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
-import { parseScope, scopeWhere } from "@/lib/scope";
+import { parseScope, scopeWhere, setInstances } from "@/lib/scope";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import AutoRefresh from "@/components/auto-refresh";
@@ -30,14 +30,11 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
   const dict = await getDictionary();
   return (
     <div className="flex flex-col gap-6">
-      <Link href={`/${locale}`} className="text-sm opacity-70 hover:opacity-100 w-fit">
-        {dict.service.back}
-      </Link>
       <Suspense fallback={<p className="text-sm opacity-60">{dict.common.loading}</p>}>
         {Promise.all([params, searchParams]).then(([p, sp]) => {
           const range = typeof sp.range === "string" && sp.range in RANGES ? (sp.range as Range) : "15m";
-          const { instance } = parseScope(sp);
-          return <ServiceDetail service={decode(p.service)} instance={instance} range={range} locale={locale} dict={dict} />;
+          const { instances } = parseScope(sp);
+          return <ServiceDetail service={decode(p.service)} instances={instances} range={range} locale={locale} dict={dict} />;
         })}
       </Suspense>
     </div>
@@ -53,13 +50,13 @@ function decode(s: string) {
   }
 }
 
-type Props = { service: string; instance?: string; range: Range; locale: Locale; dict: Dictionary };
+type Props = { service: string; instances: string[]; range: Range; locale: Locale; dict: Dictionary };
 
-function ServiceDetail({ service, instance, range, locale, dict }: Props) {
+function ServiceDetail({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
   const base = `/${locale}/services/${encodeURIComponent(service)}`;
-  const inst = instance ? `&instance=${encodeURIComponent(instance)}` : "";
-  const scoped = { service, instance, range, locale, dict };
+  const href = (r: Range, group: string[]) => `${base}?${setInstances(new URLSearchParams({ range: r }), group)}`;
+  const scoped = { service, instances, range, locale, dict };
   const loading = <p className="text-sm opacity-60">{dict.common.loading}</p>;
   return (
     <>
@@ -67,26 +64,40 @@ function ServiceDetail({ service, instance, range, locale, dict }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight break-all">{service}</h1>
-          {instance && (
-            <p className="flex w-fit items-center gap-1 rounded-full border border-sky-300 bg-sky-50 py-0.5 pl-2.5 pr-1 text-xs dark:border-sky-700 dark:bg-sky-950/40">
-              <span className="opacity-70">{t.instance}:</span>
-              <span className="font-mono font-medium break-all">{instance}</span>
-              <Link
-                href={`${base}?range=${range}`}
-                aria-label={t.clearInstance}
-                title={t.clearInstance}
-                className="ml-0.5 rounded-full px-1.5 leading-5 opacity-70 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/15"
-              >
-                ✕
-              </Link>
-            </p>
+          {instances.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="opacity-70">
+                {instances.length > 1 ? t.instanceGroup.replace("{n}", String(instances.length)) : t.instance}:
+              </span>
+              {instances.map((id) => (
+                <span
+                  key={id}
+                  className="flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 py-0.5 pl-2.5 pr-1 dark:border-sky-700 dark:bg-sky-950/40"
+                >
+                  <span className="font-mono font-medium break-all">{id}</span>
+                  <Link
+                    href={href(range, instances.filter((i) => i !== id))}
+                    aria-label={t.removeInstance.replace("{id}", id)}
+                    title={t.removeInstance.replace("{id}", id)}
+                    className="rounded-full px-1.5 leading-5 opacity-70 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/15"
+                  >
+                    ✕
+                  </Link>
+                </span>
+              ))}
+              {instances.length > 1 && (
+                <Link href={href(range, [])} className="text-sky-600 hover:underline dark:text-sky-400">
+                  {t.clearInstance}
+                </Link>
+              )}
+            </div>
           )}
         </div>
         <nav aria-label={t.range} className="flex rounded-md border border-black/10 dark:border-white/10 text-sm">
           {(Object.keys(RANGES) as Range[]).map((r) => (
             <Link
               key={r}
-              href={`${base}?range=${r}${inst}`}
+              href={href(r, instances)}
               aria-current={r === range ? "page" : undefined}
               className={`px-3 py-1 ${r === range ? "bg-black/10 dark:bg-white/15 font-medium" : "opacity-70 hover:opacity-100"}`}
             >
@@ -101,7 +112,7 @@ function ServiceDetail({ service, instance, range, locale, dict }: Props) {
       <Suspense fallback={loading}>
         <Charts {...scoped} />
       </Suspense>
-      <XView service={service} instance={instance} locale={locale} t={dict.xview} />
+      <XView service={service} instances={instances} locale={locale} t={dict.xview} />
       <Suspense fallback={loading}>
         <Endpoints {...scoped} />
       </Suspense>
@@ -109,7 +120,7 @@ function ServiceDetail({ service, instance, range, locale, dict }: Props) {
         <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
       </Suspense>
       <Suspense fallback={loading}>
-        <RuntimeMetrics service={service} instance={instance} locale={locale} t={dict.runtime} />
+        <RuntimeMetrics service={service} instances={instances} locale={locale} t={dict.runtime} />
       </Suspense>
     </>
   );
@@ -117,10 +128,10 @@ function ServiceDetail({ service, instance, range, locale, dict }: Props) {
 
 type Bucket = { t: number; n: number; errors: number; avg: number; p95: number };
 
-async function Charts({ service, instance, range, locale, dict }: Props) {
+async function Charts({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
   const { seconds, step } = RANGES[range];
-  const scope = scopeWhere({ instance });
+  const scope = scopeWhere({ instances });
   // shortcut: the newest bucket is partial, so its TPS dips; drop it if that confuses users.
   const rows = await query<Bucket>(
     `SELECT intDiv(toUnixTimestamp(Timestamp), {step:UInt32}) * {step:UInt32} AS t,
@@ -169,9 +180,9 @@ async function Charts({ service, instance, range, locale, dict }: Props) {
 
 type Endpoint = { name: string; n: number; avg: number; p95: number; max: number; errorRate: number };
 
-async function Endpoints({ service, instance, range, locale, dict }: Props) {
+async function Endpoints({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
-  const scope = scopeWhere({ instance });
+  const scope = scopeWhere({ instances });
   const rows = await query<Endpoint>(
     `SELECT SpanName AS name, count() AS n, avg(Duration) / 1e6 AS avg,
             quantile(0.95)(Duration) / 1e6 AS p95, max(Duration) / 1e6 AS max,

@@ -4,15 +4,15 @@ import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, INSTANCE_STALE_SEC, scopeWhere } from "@/lib/scope";
 import { lastFinite, pivot } from "./_charts/pivot";
 
-export type RuntimeMetricsProps = { service: string; instance?: string; locale: Locale; t: Dictionary["runtime"] };
+export type RuntimeMetricsProps = { service: string; instances: string[]; locale: Locale; t: Dictionary["runtime"] };
 
 type Lines = Map<string, number[]>; // instance id -> per-minute values (NaN = gap)
 type Card = { label: string; lines: Lines; format: (v: number) => string; sub?: string };
 
 // Gauges and non-monotonic (up-down) sums: add attribute series at each scrape, then average per minute.
 // Grouped per instance: gauges like heap or threads must never be summed across instances.
-async function series(table: "gauge" | "sum", service: string, instance: string | undefined, metric: string, attrKey = "", attrVal = "") {
-  const scope = scopeWhere({ instance });
+async function series(table: "gauge" | "sum", service: string, instances: string[], metric: string, attrKey = "", attrVal = "") {
+  const scope = scopeWhere({ instances });
   const rows = await query<{ k: string; t: number; v: number }>(
     `SELECT k, toUnixTimestamp(toStartOfMinute(ts)) AS t, avg(v) AS v FROM (
        SELECT ${INSTANCE_COL} AS k, TimeUnix AS ts, sum(Value) AS v FROM otel_metrics_${table}
@@ -27,8 +27,8 @@ async function series(table: "gauge" | "sum", service: string, instance: string 
 }
 
 // GC histograms are cumulative: take per-series deltas of Sum (seconds) between minutes, treating a drop as a reset.
-async function gcSecondsPerMinute(service: string, instance: string | undefined, metric: string) {
-  const scope = scopeWhere({ instance });
+async function gcSecondsPerMinute(service: string, instances: string[], metric: string) {
+  const scope = scopeWhere({ instances });
   const rows = await query<{ k: string; t: number; v: number }>(
     `SELECT k, toUnixTimestamp(t) AS t, sum(d) AS v FROM (
        SELECT k, t, s - lagInFrame(s, 1, s) OVER (PARTITION BY k, a ORDER BY t ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS d0,
@@ -87,10 +87,10 @@ const STROKES = [
 // Only meaningful when a single instance is shown (the "of {limit}" line under a card).
 const only = (lines: Lines) => (lines.size === 1 ? lastFinite([...lines.values()][0]) : undefined);
 
-export default async function RuntimeMetrics({ service, instance, locale, t }: RuntimeMetricsProps) {
-  // With no instance chosen, drop replaced/stopped instances so their last values do not read as live
+export default async function RuntimeMetrics({ service, instances, locale, t }: RuntimeMetricsProps) {
+  // With no instance group chosen, drop replaced/stopped instances so their last values do not read as live
   // (the Instances panel lists them as "no data"). If nothing is live, keep everything.
-  const [runtime, live] = await Promise.all([detectRuntime(service), instance ? null : liveInstances(service)]);
+  const [runtime, live] = await Promise.all([detectRuntime(service), instances.length ? null : liveInstances(service)]);
   const keep = (lines: Lines) => {
     if (live?.size) for (const id of [...lines.keys()]) if (!live.has(id)) lines.delete(id);
     return lines;
@@ -111,13 +111,13 @@ export default async function RuntimeMetrics({ service, instance, locale, t }: R
   let cards: Card[];
   if (runtime === "jvm") {
     const [heap, heapLimit, cpu, gc, threads, dbUsed, dbMax] = await Promise.all([
-      series("sum", service, instance, "jvm.memory.used", "jvm.memory.type", "heap"),
-      series("sum", service, instance, "jvm.memory.limit", "jvm.memory.type", "heap"),
-      series("gauge", service, instance, "jvm.cpu.recent_utilization"),
-      gcSecondsPerMinute(service, instance, "jvm.gc.duration"),
-      series("sum", service, instance, "jvm.thread.count"),
-      series("sum", service, instance, "db.client.connections.usage", "state", "used"),
-      series("sum", service, instance, "db.client.connections.max"),
+      series("sum", service, instances, "jvm.memory.used", "jvm.memory.type", "heap"),
+      series("sum", service, instances, "jvm.memory.limit", "jvm.memory.type", "heap"),
+      series("gauge", service, instances, "jvm.cpu.recent_utilization"),
+      gcSecondsPerMinute(service, instances, "jvm.gc.duration"),
+      series("sum", service, instances, "jvm.thread.count"),
+      series("sum", service, instances, "db.client.connections.usage", "state", "used"),
+      series("sum", service, instances, "db.client.connections.max"),
     ]).then((all) => all.map(keep));
     cards = [
       { label: t.heap, lines: heap, format: mb, sub: ofLimit(heapLimit, mb) },
@@ -128,12 +128,12 @@ export default async function RuntimeMetrics({ service, instance, locale, t }: R
     if (dbUsed.size) cards.push({ label: t.dbPool, lines: dbUsed, format: int, sub: ofLimit(dbMax, int) });
   } else {
     const [heap, heapTotal, p99, p50, util, gc] = await Promise.all([
-      series("gauge", service, instance, "v8js.memory.heap.used"),
-      series("sum", service, instance, "v8js.memory.heap.space.size"),
-      series("gauge", service, instance, "nodejs.eventloop.delay.p99"),
-      series("gauge", service, instance, "nodejs.eventloop.delay.p50"),
-      series("gauge", service, instance, "nodejs.eventloop.utilization"),
-      gcSecondsPerMinute(service, instance, "v8js.gc.duration"),
+      series("gauge", service, instances, "v8js.memory.heap.used"),
+      series("sum", service, instances, "v8js.memory.heap.space.size"),
+      series("gauge", service, instances, "nodejs.eventloop.delay.p99"),
+      series("gauge", service, instances, "nodejs.eventloop.delay.p50"),
+      series("gauge", service, instances, "nodejs.eventloop.utilization"),
+      gcSecondsPerMinute(service, instances, "v8js.gc.duration"),
     ]).then((all) => all.map(keep));
     const p50Now = only(p50);
     cards = [

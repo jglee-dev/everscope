@@ -1,4 +1,5 @@
 import { query } from "@/lib/clickhouse";
+import { getDictionary } from "@/i18n/dictionary";
 import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import ScopePicker, { type ServiceOption } from "./scope-picker";
 
@@ -23,13 +24,13 @@ ORDER BY service, instance`;
 
 export default async function ScopeSelector({ t }: { t: React.ComponentProps<typeof ScopePicker>["t"] }) {
   // The selector is in the layout: a ClickHouse outage must not take every page down with it.
-  const rows = await query<Row>(SQL, { stale: INSTANCE_STALE_SEC }).catch(() => [] as Row[]);
+  const [rows, { common }] = await Promise.all([query<Row>(SQL, { stale: INSTANCE_STALE_SEC }).catch(() => [] as Row[]), getDictionary()]);
   const services: ServiceOption[] = [];
   for (const r of rows) {
     if (services.at(-1)?.name !== r.service) services.push({ name: r.service, instances: [] });
     if (r.instance) services.at(-1)!.instances.push({ id: r.instance, stale: r.stale === 1 });
   }
-  return <ScopePicker services={services} t={t} />;
+  return <ScopePicker services={services} t={t} multi={common.multiSelect} />;
 }
 
 export function ScopeSkeleton() {

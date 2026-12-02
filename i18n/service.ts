@@ -1,6 +1,5 @@
 // Strings for the service detail screen. Keep en and ko in the same shape.
 export const en = {
-  back: "← Dashboard",
   range: "Time range",
   ranges: { "15m": "15 min", "1h": "1 hour", "6h": "6 hours" },
   tpsChart: "Throughput (TPS) and errors",
@@ -29,6 +28,11 @@ export const en = {
   instance: "Instance",
   allInstances: "All instances",
   clearInstance: "Show all instances",
+  instanceGroup: "{n} instances",
+  removeInstance: "Remove {id}",
+  selectInstance: "Select {id}",
+  selectAllInstances: "Select all instances",
+  showSelected: "Show selected instances only",
   unknownInstance: "(no instance id)",
   status: "Status",
   statuses: { critical: "Critical", warning: "Warning", normal: "Normal", noData: "No data" },
@@ -39,7 +43,6 @@ export const en = {
 };
 
 export const ko: typeof en = {
-  back: "← 대시보드",
   range: "조회 기간",
   ranges: { "15m": "15분", "1h": "1시간", "6h": "6시간" },
   tpsChart: "처리량(TPS)과 에러",
@@ -68,6 +71,11 @@ export const ko: typeof en = {
   instance: "인스턴스",
   allInstances: "전체 인스턴스",
   clearInstance: "전체 인스턴스 보기",
+  instanceGroup: "인스턴스 {n}개",
+  removeInstance: "{id} 제외",
+  selectInstance: "{id} 선택",
+  selectAllInstances: "모든 인스턴스 선택",
+  showSelected: "선택한 인스턴스만 보기",
   unknownInstance: "(인스턴스 ID 없음)",
   status: "상태",
   statuses: { critical: "위험", warning: "경고", normal: "정상", noData: "데이터 없음" },

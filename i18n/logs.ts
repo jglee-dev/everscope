@@ -6,7 +6,7 @@ export const en = {
   allServices: "All services",
   instance: "Instance",
   allInstances: "All instances",
-  instanceNeedsService: "Choose a service (and apply) to pick an instance",
+  instanceNeedsService: "Choose a service (and apply) to pick instances",
   // {id} = instance id that sent no data recently
   instanceNoData: "{id} (no data)",
   filterByInstance: "Show only this instance's logs",

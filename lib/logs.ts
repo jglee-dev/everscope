@@ -1,6 +1,7 @@
 // Log explorer filters: parsed from the URL, turned into a bound-parameter WHERE clause over otel_logs.
 import { isLevel, minSeverity, type Level } from "./severity.ts";
-import { INSTANCE_COL } from "./scope.ts";
+import { INSTANCE_COL, parseScope } from "./scope.ts";
+import type { Param } from "./clickhouse.ts";
 
 // Histogram bucket size scales with the range (~60-72 bars).
 export const RANGES = {
@@ -14,7 +15,7 @@ export const ranges = Object.keys(RANGES) as Range[];
 
 export type LogFilters = {
   service?: string;
-  instance?: string; // service.instance.id; only meaningful with a service
+  instances: string[]; // service.instance.id group (repeated ?instance=); only meaningful with a service
   level?: Level; // minimum level
   q?: string;
   traceId?: string;
@@ -32,7 +33,6 @@ function get(sp: SearchParamsLike, key: string): string | undefined {
 
 export function parseFilters(sp: SearchParamsLike): LogFilters {
   const service = get(sp, "service");
-  const instance = get(sp, "instance");
   const level = get(sp, "level");
   const q = get(sp, "q");
   const traceId = get(sp, "traceId");
@@ -41,7 +41,7 @@ export function parseFilters(sp: SearchParamsLike): LogFilters {
   const svc = service && service.length <= 256 ? service : undefined;
   return {
     service: svc,
-    instance: svc && instance && instance.length <= 256 ? instance : undefined,
+    instances: svc ? parseScope(sp).instances : [],
     level: level && isLevel(level) ? level : undefined,
     q: q?.slice(0, 256),
     traceId: traceId && /^[0-9a-f]{32}$/i.test(traceId) ? traceId.toLowerCase() : undefined,
@@ -53,7 +53,10 @@ export function parseFilters(sp: SearchParamsLike): LogFilters {
 /** Back to a query string (drops empty values); `over` replaces fields, e.g. a new cursor. */
 export function toSearch(f: LogFilters, over: Partial<LogFilters> = {}): string {
   const qs = new URLSearchParams();
-  for (const [k, v] of Object.entries({ ...f, ...over })) if (v !== undefined && v !== "") qs.set(k, String(v));
+  for (const [k, v] of Object.entries({ ...f, ...over })) {
+    if (k === "instances") for (const i of (v as string[] | undefined) ?? []) qs.append("instance", i);
+    else if (v !== undefined && v !== "") qs.set(k, String(v));
+  }
   return qs.toString();
 }
 
@@ -63,14 +66,14 @@ export function toSearch(f: LogFilters, over: Partial<LogFilters> = {}): string 
  */
 export function buildWhere(f: LogFilters, { paging = true } = {}) {
   const where = ["Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND"];
-  const params: Record<string, string | number> = { seconds: RANGES[f.range].seconds };
+  const params: Record<string, Param> = { seconds: RANGES[f.range].seconds };
   if (f.service) {
     where.push("ServiceName = {service:String}");
     params.service = f.service;
   }
-  if (f.service && f.instance) {
-    where.push(`${INSTANCE_COL} = {instance:String}`);
-    params.instance = f.instance;
+  if (f.service && f.instances.length) {
+    where.push(`${INSTANCE_COL} IN {instances:Array(String)}`);
+    params.instances = f.instances;
   }
   if (f.level) {
     where.push("SeverityNumber >= {minSeverity:UInt8}");
@@ -85,7 +88,7 @@ export function buildWhere(f: LogFilters, { paging = true } = {}) {
     // Whole-word match on the lower(Body) text index; ClickHouse's lower() is ASCII-only, so non-ASCII falls back to a substring scan.
     if (tokens.length) {
       where.push("hasAllTokens(lower(Body), {tokens:Array(String)})");
-      params.tokens = `[${tokens.map((t) => `'${t}'`).join(",")}]`; // tokens are [a-z0-9]+ only
+      params.tokens = tokens;
     }
     // Several words or punctuation: the exact phrase must also appear.
     if (tokens.length !== 1 || tokens[0] !== f.q.toLowerCase()) {

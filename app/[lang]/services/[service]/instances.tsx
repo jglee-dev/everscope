@@ -1,8 +1,10 @@
 import Link from "next/link";
+import Form from "next/form";
 import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
+import InstanceSelectAll from "./instance-select-all";
 
 type Status = "critical" | "warning" | "normal" | "noData";
 type TraceRow = { id: string; n: number; p95: number; e: number; ago: number; span: number };
@@ -32,14 +34,14 @@ const DOT: Record<Status, string> = {
 // Async Server Component; the service page wraps it in <Suspense>.
 export default async function Instances({
   service,
-  instance,
+  instances,
   range,
   seconds,
   locale,
   dict,
 }: {
   service: string;
-  instance?: string;
+  instances: string[];
   range: string;
   seconds: number;
   locale: Locale;
@@ -84,7 +86,8 @@ export default async function Instances({
 
   const tById = new Map(traces.map((r) => [r.id, r]));
   const mById = new Map(metrics.map((m) => [m.id, m]));
-  const rows = [...new Set([...tById.keys(), ...mById.keys()])]
+  // Selected ids without data in the range still get a (no data) row, so submitting keeps them in the group.
+  const rows = [...new Set([...tById.keys(), ...mById.keys(), ...instances])]
     .map((id) => {
       const tr = tById.get(id); // a trace row always has n > 0
       const m = mById.get(id);
@@ -104,7 +107,8 @@ export default async function Instances({
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status] || (b.err ?? 0) - (a.err ?? 0) || (b.p95 ?? 0) - (a.p95 ?? 0) || a.ago - b.ago);
 
-  const base = `/${locale}/services/${encodeURIComponent(service)}?range=${range}`;
+  const path = `/${locale}/services/${encodeURIComponent(service)}`;
+  const base = `${path}?range=${range}`;
   const n1 = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
@@ -116,16 +120,21 @@ export default async function Instances({
   const td = "px-3 py-2 text-right tabular-nums";
 
   return (
-    <section>
+    // GET form: checked rows become ?range=..&instance=a&instance=b (none checked = all instances).
+    // key: remount on a new group so uncontrolled defaultChecked boxes follow soft navigations.
+    <Form key={instances.join("\n")} action={path} scroll={false}>
+      <input type="hidden" name="range" value={range} />
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">
           {t.instances} <span className="text-sm font-normal opacity-60">{n0.format(rows.length)}</span>
         </h2>
-        {instance && (
-          <Link href={base} className="text-sm text-sky-600 dark:text-sky-400 hover:underline">
-            {t.clearInstance}
-          </Link>
-        )}
+        <div className="flex items-baseline gap-3">
+          {rows.length > 0 && (
+            <button type="submit" className="rounded bg-foreground px-3 py-1 text-sm font-medium text-background hover:opacity-90">
+              {t.showSelected}
+            </button>
+          )}
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="text-sm opacity-60">{dict.common.noData}</p>
@@ -134,6 +143,9 @@ export default async function Instances({
           <table className="w-full text-sm">
             <thead className="bg-black/5 dark:bg-white/5">
               <tr>
+                <th className="w-8 py-2 pl-3">
+                  <InstanceSelectAll label={t.selectAllInstances} ids={rows.map((r) => r.id).join("\n")} />
+                </th>
                 <th className="px-3 py-2 font-medium text-left">{t.status}</th>
                 <th className="px-3 py-2 font-medium text-left">{t.instance}</th>
                 <th className={th}>{t.tps}</th>
@@ -146,13 +158,25 @@ export default async function Instances({
             </thead>
             <tbody>
               {rows.map((r) => {
-                const selected = r.id === instance;
+                const selected = instances.includes(r.id);
                 return (
                   <tr
                     key={r.id}
                     aria-current={selected ? "true" : undefined}
                     className={`border-t border-black/10 dark:border-white/10 ${selected ? "bg-sky-50 dark:bg-sky-950/40" : ""}`}
                   >
+                    <td className="py-2 pl-3">
+                      {r.id && (
+                        <input
+                          type="checkbox"
+                          name="instance"
+                          value={r.id}
+                          defaultChecked={selected}
+                          aria-label={t.selectInstance.replace("{id}", r.id)}
+                          className="size-4 accent-sky-600"
+                        />
+                      )}
+                    </td>
                     <td className="px-3 py-2">
                       <span className={`flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${TEXT[r.status]}`}>
                         <span className={`size-2 rounded-full ${DOT[r.status]}`} aria-hidden />
@@ -185,6 +209,6 @@ export default async function Instances({
         </div>
       )}
       <p className="mt-1 text-xs opacity-60">{t.instancesNote.replace("{sec}", String(INSTANCE_STALE_SEC))}</p>
-    </section>
+    </Form>
   );
 }

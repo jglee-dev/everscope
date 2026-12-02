@@ -3,6 +3,7 @@
 export const en = {
   appName: "everscope",
   language: "Language",
+  multiSelect: { all: "All", selected: "{n} selected", selectAll: "Select all", clear: "Clear", apply: "Apply" },
   theme: "Theme",
   themeNames: { system: "System", light: "Light", dark: "Dark" },
   nav: { label: "Main menu", dashboard: "Dashboard", logs: "Logs", open: "Open menu", close: "Close menu" },
@@ -29,6 +30,7 @@ export const en = {
 export const ko: typeof en = {
   appName: "everscope",
   language: "언어",
+  multiSelect: { all: "전체", selected: "{n}개 선택", selectAll: "모두 선택", clear: "선택 해제", apply: "적용" },
   theme: "테마",
   themeNames: { system: "시스템", light: "라이트", dark: "다크" },
   nav: { label: "주 메뉴", dashboard: "대시보드", logs: "로그", open: "메뉴 열기", close: "메뉴 닫기" },

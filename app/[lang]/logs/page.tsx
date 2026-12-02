@@ -68,6 +68,7 @@ const field =
 
 // Plain GET form: filters live in the URL, so every view is shareable and works without JavaScript.
 async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; live: boolean; locale: Locale; t: LogStrings }) {
+  const { multiSelect } = (await getDictionary()).common;
   const seconds = RANGES[filters.range].seconds;
   const [services, instances] = await Promise.all([
     query<{ name: string }>(
@@ -88,7 +89,8 @@ async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; li
   ]);
   const names = services.map((s) => s.name);
   if (filters.service && !names.includes(filters.service)) names.unshift(filters.service);
-  if (filters.instance && !instances.some((i) => i.id === filters.instance)) instances.unshift({ id: filters.instance, stale: 1 });
+  const missing = filters.instances.filter((id) => !instances.some((i) => i.id === id));
+  instances.unshift(...missing.map((id) => ({ id, stale: 1 })));
 
   return (
     <form action={`/${locale}/logs`} method="get" aria-label={t.filters} className="flex flex-wrap items-end gap-3">
@@ -97,9 +99,10 @@ async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; li
         services={names}
         instances={instances}
         service={filters.service}
-        instance={filters.instance}
+        selected={filters.instances}
         field={field}
         t={t}
+        multi={{ ...multiSelect, all: t.allInstances }}
       />
       <label className="flex flex-col gap-1 text-xs">
         <span className="opacity-70">{t.level}</span>

@@ -45,7 +45,7 @@ export default function LogDetails({
             <dd className="font-mono break-all">
               {instance ? (
                 <Link
-                  href={`/${locale}/logs?${toSearch(filters, { service: log.ServiceName, instance, before: undefined })}`}
+                  href={`/${locale}/logs?${toSearch(filters, { service: log.ServiceName, instances: [instance], before: undefined })}`}
                   title={t.filterByInstance}
                   className="text-sky-700 hover:underline dark:text-sky-400"
                 >
