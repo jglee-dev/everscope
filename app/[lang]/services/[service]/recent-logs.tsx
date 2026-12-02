@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
+import { scopeWhere } from "@/lib/scope";
 import { levelClass, levelOf, minSeverity } from "@/lib/severity";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
@@ -9,25 +10,28 @@ type Row = { t: number; sev: number; traceId: string; body: string };
 // Async Server Component; the service page wraps it in <Suspense>.
 export default async function RecentLogs({
   service,
+  instance,
   range,
   seconds,
   locale,
   dict,
 }: {
   service: string;
+  instance?: string;
   range: string; // same keys as the log explorer's ranges (15m/1h/6h)
   seconds: number;
   locale: Locale;
   dict: Dictionary;
 }) {
   const t = dict.service;
+  const scope = scopeWhere({ instance });
   const rows = await query<Row>(
     `SELECT toUnixTimestamp64Milli(Timestamp) AS t, SeverityNumber AS sev, TraceId AS traceId, Body AS body
      FROM otel_logs
      WHERE ServiceName = {service:String} AND SeverityNumber >= {min:UInt8}
-       AND Timestamp >= now() - INTERVAL {seconds:UInt32} SECOND
+       AND Timestamp >= now() - INTERVAL {seconds:UInt32} SECOND${scope.sql}
      ORDER BY Timestamp DESC LIMIT 10`,
-    { service, min: minSeverity.warn, seconds },
+    { service, min: minSeverity.warn, seconds, ...scope.params },
   );
   const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 
@@ -36,7 +40,7 @@ export default async function RecentLogs({
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">{t.recentLogs}</h2>
         <Link
-          href={`/${locale}/logs?service=${encodeURIComponent(service)}&level=warn&range=${range}`}
+          href={`/${locale}/logs?service=${encodeURIComponent(service)}&level=warn&range=${range}${instance ? `&instance=${encodeURIComponent(instance)}` : ""}`}
           className="text-sm text-sky-600 dark:text-sky-400 hover:underline"
         >
           {t.viewAllLogs}

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
 import { locales } from "@/i18n/config";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
-import LocaleSwitcher from "./locale-switcher";
+import LocaleSwitcher, { Picker as LocalePicker } from "./locale-switcher";
 import ThemeSwitcher from "./theme-switcher";
+import Shell from "./_shell/shell";
+import NavLinks, { NavList } from "./_shell/nav-links";
+import ScopeSelector, { ScopeSkeleton } from "./_shell/scope-selector";
 import { themeScript } from "@/lib/theme";
 import "../globals.css";
 
@@ -42,28 +44,33 @@ export default async function RootLayout({ children }: LayoutProps<"/[lang]">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="min-h-full flex flex-col bg-background text-foreground font-sans">
-        <header className="border-b border-black/10 dark:border-white/10 px-6 min-h-12 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <nav className="flex items-center gap-5 text-sm">
-            <Link href={`/${locale}`} className="whitespace-nowrap font-semibold tracking-tight text-base">
-              {common.appName}
-            </Link>
-            <Link href={`/${locale}`} className="whitespace-nowrap text-black/70 hover:text-foreground dark:text-white/70">
-              {common.nav.dashboard}
-            </Link>
-            <Link href={`/${locale}/logs`} className="whitespace-nowrap text-black/70 hover:text-foreground dark:text-white/70">
-              {common.nav.logs}
-            </Link>
-          </nav>
-          <div className="flex items-center gap-2">
-            <ThemeSwitcher label={common.theme} names={common.themeNames} />
-            {/* useSearchParams needs a Suspense boundary under Cache Components */}
-            <Suspense>
-              <LocaleSwitcher locale={locale} label={common.language} names={common.localeNames} />
+      <body className="min-h-full bg-background text-foreground font-sans">
+        <Shell
+          locale={locale}
+          appName={common.appName}
+          t={common.nav}
+          // usePathname/useSearchParams need a Suspense boundary under Cache Components.
+          nav={
+            <Suspense fallback={<NavList locale={locale} t={common.nav} />}>
+              <NavLinks locale={locale} t={common.nav} />
             </Suspense>
-          </div>
-        </header>
-        <main className="flex-1 w-full max-w-7xl mx-auto px-6 py-6">{children}</main>
+          }
+          header={
+            <>
+              <Suspense fallback={<ScopeSkeleton />}>
+                <ScopeSelector t={common.scope} />
+              </Suspense>
+              <div className="ml-auto flex items-center gap-3">
+                <ThemeSwitcher label={common.theme} names={common.themeNames} />
+                <Suspense fallback={<LocalePicker locale={locale} label={common.language} names={common.localeNames} />}>
+                  <LocaleSwitcher locale={locale} label={common.language} names={common.localeNames} />
+                </Suspense>
+              </div>
+            </>
+          }
+        >
+          {children}
+        </Shell>
       </body>
     </html>
   );

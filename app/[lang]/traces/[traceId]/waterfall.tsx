@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
 import { levelClass, minSeverity } from "@/lib/severity";
-import { logsBySpan, serviceColor, type Span, type TraceLog } from "./tree";
+import { logsBySpan, serviceColor, serviceHref, type Span, type TraceLog } from "./tree";
 import TraceLogs from "./trace-logs";
 
 type Props = {
@@ -45,7 +46,7 @@ export default function Waterfall({ spans, services, totalNs, logs, logLimit, st
                     s.SpanId === selectedId ? "bg-sky-500/10" : ""
                   }`}
                 >
-                  <span className="truncate" style={{ paddingLeft: `${s.depth * 12}px` }} title={s.SpanName}>
+                  <span className="truncate" style={{ paddingLeft: `${s.depth * 12}px` }} title={`${s.SpanName}\n${s.ServiceName}${s.Instance ? ` (${s.Instance})` : ""}`}>
                     <span
                       className={`inline-block size-2 rounded-sm mr-1.5 ${serviceColor(services, s.ServiceName)}`}
                     />
@@ -147,8 +148,14 @@ function SpanDetail({
     second: "2-digit",
     fractionalSecondDigits: 3,
   });
-  const facts: [string, string][] = [
-    [t.service, span.ServiceName],
+  const facts: [string, ReactNode][] = [
+    [
+      t.service,
+      <Link key="s" href={serviceHref(locale, span.ServiceName, span.Instance)} className="text-sky-600 dark:text-sky-400 hover:underline">
+        {span.ServiceName}
+      </Link>,
+    ],
+    [t.instance, span.Instance || t.none],
     [t.kind, t.spanKinds[span.SpanKind as keyof typeof t.spanKinds] ?? span.SpanKind],
     [t.duration, ms.format(span.Duration / 1e6)],
     [t.startOffset, ms.format(span.StartNs / 1e6)],
@@ -209,7 +216,7 @@ function SpanDetail({
   );
 }
 
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
+function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-1">
       <h3 className="text-xs font-medium opacity-60">{title}</h3>
@@ -218,7 +225,7 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function KeyValues({ entries }: { entries: [string, string][] }) {
+function KeyValues({ entries }: { entries: [string, ReactNode][] }) {
   if (entries.length === 0) return null;
   return (
     <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-2 gap-y-0.5 text-xs">

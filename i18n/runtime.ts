@@ -12,6 +12,8 @@ export const en = {
   eventLoopP99: "Event loop delay (p99)",
   eventLoopP50: "p50 {value}",
   eventLoopUtil: "Event loop utilization",
+  perInstance: "one line per instance",
+  unknownInstance: "(no instance id)",
   empty: "No runtime metrics for this service in the last 15 minutes. Only JVM and Node.js agents report them.",
 };
 
@@ -28,5 +30,7 @@ export const ko: typeof en = {
   eventLoopP99: "이벤트 루프 지연 (p99)",
   eventLoopP50: "p50 {value}",
   eventLoopUtil: "이벤트 루프 사용률",
+  perInstance: "인스턴스별로 표시",
+  unknownInstance: "(인스턴스 ID 없음)",
   empty: "최근 15분 동안 이 서비스의 런타임 지표가 없습니다. JVM과 Node.js 에이전트만 수집합니다.",
 };

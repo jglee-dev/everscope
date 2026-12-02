@@ -25,6 +25,17 @@ export const en = {
   level: "Level",
   message: "Message",
   openTrace: "Open transaction profile",
+  instances: "Instances",
+  instance: "Instance",
+  allInstances: "All instances",
+  clearInstance: "Show all instances",
+  unknownInstance: "(no instance id)",
+  status: "Status",
+  statuses: { critical: "Critical", warning: "Warning", normal: "Normal", noData: "No data" },
+  heapUsage: "Heap",
+  cpu: "CPU",
+  lastSeen: "Last seen",
+  instancesNote: "Over the selected range. No data = nothing received for {sec}s (stopped or replaced).",
 };
 
 export const ko: typeof en = {
@@ -53,4 +64,15 @@ export const ko: typeof en = {
   level: "레벨",
   message: "메시지",
   openTrace: "트랜잭션 프로파일 열기",
+  instances: "인스턴스",
+  instance: "인스턴스",
+  allInstances: "전체 인스턴스",
+  clearInstance: "전체 인스턴스 보기",
+  unknownInstance: "(인스턴스 ID 없음)",
+  status: "상태",
+  statuses: { critical: "위험", warning: "경고", normal: "정상", noData: "데이터 없음" },
+  heapUsage: "힙",
+  cpu: "CPU",
+  lastSeen: "마지막 수신",
+  instancesNote: "선택한 기간 기준. 데이터 없음 = {sec}초 동안 수신 없음 (중지 또는 교체됨).",
 };

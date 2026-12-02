@@ -19,15 +19,17 @@ fun main(args: Array<String>) {
 @RestController
 class OrderController(private val jdbc: JdbcTemplate) {
     private val log = LoggerFactory.getLogger(OrderController::class.java)
+    private val errorPercent = System.getenv("ERROR_PERCENT")?.toInt() ?: 2
+    private val slowPercent = System.getenv("SLOW_PERCENT")?.toInt() ?: 5
 
     // Random latency and errors so X-View has a realistic spread; logs go to OTel via the Java agent.
     @GetMapping("/orders/{id}")
     fun order(@PathVariable id: Int): Map<String, Any?> {
-        val delay = if (Random.nextInt(20) == 0) Random.nextLong(500, 2000) else Random.nextLong(5, 80)
+        val delay = if (Random.nextInt(100) < slowPercent) Random.nextLong(500, 2000) else Random.nextLong(5, 80)
         log.debug("loading order {}", id)
         Thread.sleep(delay)
         if (delay >= 500) log.warn("slow order lookup: id={} took {}ms", id, delay)
-        if (Random.nextInt(50) == 0) {
+        if (Random.nextInt(100) < errorPercent) {
             log.error("order {} failed: random failure", id)
             error("random failure")
         }

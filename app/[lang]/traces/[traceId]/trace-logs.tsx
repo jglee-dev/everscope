@@ -77,8 +77,9 @@ export default function TraceLogs({
               >
                 <span className="tabular-nums text-right opacity-70">{offset.format(l.ms - startMs)}</span>
                 <span className={`rounded px-1 text-center font-medium ${levelClass[level]}`}>{t.levels[level]}</span>
-                <span className="truncate" title={l.ServiceName}>
-                  {l.ServiceName}
+                <span className="min-w-0" title={l.Instance ? `${l.ServiceName} (${l.Instance})` : l.ServiceName}>
+                  <span className="block truncate">{l.ServiceName}</span>
+                  {l.Instance && <span className="block truncate font-mono text-[10px] opacity-60">{l.Instance}</span>}
                 </span>
                 {span ? (
                   <button

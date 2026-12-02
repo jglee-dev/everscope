@@ -9,6 +9,8 @@ import { getDictionary, getLocale } from "@/i18n/dictionary";
 import Histogram from "./histogram";
 import LogTable from "./log-table";
 import LiveTail from "./live-tail";
+import ScopeFields from "./scope-fields";
+import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import type { LogStrings } from "./log-row";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -66,28 +68,39 @@ const field =
 
 // Plain GET form: filters live in the URL, so every view is shareable and works without JavaScript.
 async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; live: boolean; locale: Locale; t: LogStrings }) {
-  const services = await query<{ name: string }>(
-    `SELECT DISTINCT ServiceName AS name FROM otel_logs
-     WHERE Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND ORDER BY name`,
-    { seconds: RANGES[filters.range].seconds },
-  );
+  const seconds = RANGES[filters.range].seconds;
+  const [services, instances] = await Promise.all([
+    query<{ name: string }>(
+      `SELECT DISTINCT ServiceName AS name FROM otel_logs
+       WHERE Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND ORDER BY name`,
+      { seconds },
+    ),
+    // Instances of the selected service that logged in the range; silent for INSTANCE_STALE_SEC = "no data".
+    filters.service
+      ? query<{ id: string; stale: number }>(
+          `SELECT ${INSTANCE_COL} AS id, max(Timestamp) < now64(3) - INTERVAL {stale:UInt32} SECOND AS stale
+           FROM otel_logs
+           WHERE Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND AND ServiceName = {service:String} AND id != ''
+           GROUP BY id ORDER BY stale, id`,
+          { seconds, service: filters.service, stale: INSTANCE_STALE_SEC },
+        )
+      : ([] as { id: string; stale: number }[]),
+  ]);
   const names = services.map((s) => s.name);
   if (filters.service && !names.includes(filters.service)) names.unshift(filters.service);
+  if (filters.instance && !instances.some((i) => i.id === filters.instance)) instances.unshift({ id: filters.instance, stale: 1 });
 
   return (
     <form action={`/${locale}/logs`} method="get" aria-label={t.filters} className="flex flex-wrap items-end gap-3">
       {live && <input type="hidden" name="live" value="1" />}
-      <label className="flex flex-col gap-1 text-xs">
-        <span className="opacity-70">{t.service}</span>
-        <select name="service" defaultValue={filters.service ?? ""} className={field}>
-          <option value="">{t.allServices}</option>
-          {names.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ScopeFields
+        services={names}
+        instances={instances}
+        service={filters.service}
+        instance={filters.instance}
+        field={field}
+        t={t}
+      />
       <label className="flex flex-col gap-1 text-xs">
         <span className="opacity-70">{t.level}</span>
         <select name="level" defaultValue={filters.level ?? ""} className={field}>

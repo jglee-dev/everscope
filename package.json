@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test",
-    "samples": "docker compose up -d --build",
+    "samples": "docker compose up -d --build --remove-orphans",
     "samples:down": "docker compose down"
   },
   "dependencies": {

@@ -4,6 +4,7 @@ import LogDetails from "./log-details";
 import type { Locale } from "@/i18n/config";
 import type { en } from "@/i18n/logs";
 import { levelClass, levelOf } from "@/lib/severity";
+import type { LogFilters } from "@/lib/logs";
 
 export type LogRecord = {
   id: string;
@@ -42,7 +43,11 @@ export function LogHeader({ t }: { t: LogStrings }) {
   );
 }
 
-export default function LogRow({ log, locale, t }: { log: LogRecord; locale: Locale; t: LogStrings }) {
+export const instanceOf = (log: LogRecord) => log.ResourceAttributes["service.instance.id"] ?? "";
+
+/** `filters` are the list's current filters: the "this instance only" link keeps them. */
+export default function LogRow({ log, filters, locale, t }: { log: LogRecord; filters: LogFilters; locale: Locale; t: LogStrings }) {
+  const instance = instanceOf(log);
   const level = levelOf(log.SeverityNumber);
   // A page can span midnight (6h/24h ranges): show the date on rows that are not from today.
   const today = new Date(log.ms).toDateString() === new Date().toDateString();
@@ -58,7 +63,7 @@ export default function LogRow({ log, locale, t }: { log: LogRecord; locale: Loc
 
   return (
     <li className="border-t border-black/10 dark:border-white/10">
-      <LogDetails log={log} locale={locale} t={t}>
+      <LogDetails log={log} filters={filters} locale={locale} t={t}>
         {/* Text only: links inside <summary> (a button) are unreachable for screen readers; they live in the panel. */}
         <summary
           className={`grid ${logGrid} cursor-pointer list-none py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 [&::-webkit-details-marker]:hidden`}
@@ -67,7 +72,10 @@ export default function LogRow({ log, locale, t }: { log: LogRecord; locale: Loc
             {time}
           </time>
           <span className={`w-fit rounded px-1.5 py-0.5 text-xs font-medium ${levelClass[level]}`}>{t.levels[level]}</span>
-          <span className="truncate">{log.ServiceName}</span>
+          <span className="min-w-0" title={instance ? `${log.ServiceName} · ${t.instance}: ${instance}` : undefined}>
+            <span className="block truncate">{log.ServiceName}</span>
+            {instance && <span className="block truncate font-mono text-[11px] opacity-60">{instance}</span>}
+          </span>
           <span className="order-last col-span-full truncate font-mono text-xs sm:order-none sm:col-span-1">
             {log.Body.split("\n", 1)[0]}
           </span>

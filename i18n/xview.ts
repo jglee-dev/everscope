@@ -17,6 +17,7 @@ export const en = {
   none: "No transactions in the selected area.",
   colTime: "Time",
   colService: "Service",
+  colInstance: "Instance",
   colName: "Transaction",
   colDuration: "Response time",
   colStatus: "Status",
@@ -27,6 +28,7 @@ export const en = {
   unitMs: "ms",
   allServices: "all services",
   toggleService: "Show or hide {service}",
+  unknownInstance: "(no instance id)",
 };
 
 export const ko: typeof en = {
@@ -46,6 +48,7 @@ export const ko: typeof en = {
   none: "선택한 영역에 트랜잭션이 없습니다.",
   colTime: "시각",
   colService: "서비스",
+  colInstance: "인스턴스",
   colName: "트랜잭션",
   colDuration: "응답 시간",
   colStatus: "상태",
@@ -56,4 +59,5 @@ export const ko: typeof en = {
   unitMs: "ms",
   allServices: "전체 서비스",
   toggleService: "{service} 표시/숨기기",
+  unknownInstance: "(인스턴스 ID 없음)",
 };

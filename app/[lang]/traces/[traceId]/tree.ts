@@ -3,6 +3,7 @@ export type Span = {
   SpanId: string;
   ParentSpanId: string;
   ServiceName: string;
+  Instance: string; // service.instance.id, "" if not reported
   SpanName: string;
   SpanKind: string;
   StatusCode: string;
@@ -42,7 +43,11 @@ const PALETTE = ["bg-sky-500", "bg-emerald-500", "bg-violet-500", "bg-amber-500"
 export const serviceColor = (services: string[], name: string) =>
   PALETTE[Math.max(0, services.indexOf(name)) % PALETTE.length];
 
-export type TraceLog = { ms: number; SpanId: string; SeverityNumber: number; ServiceName: string; Body: string };
+export type TraceLog = { ms: number; SpanId: string; SeverityNumber: number; ServiceName: string; Instance: string; Body: string };
+
+/** Service detail link, scoped to the instance when known. */
+export const serviceHref = (locale: string, service: string, instance: string) =>
+  `/${locale}/services/${encodeURIComponent(service)}${instance ? `?instance=${encodeURIComponent(instance)}` : ""}`;
 
 /** Per span: how many logs it has and the highest SeverityNumber among them. */
 export function logsBySpan(logs: Pick<TraceLog, "SpanId" | "SeverityNumber">[]) {

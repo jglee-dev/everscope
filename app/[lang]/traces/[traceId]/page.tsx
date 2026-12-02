@@ -3,16 +3,17 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { query } from "@/lib/clickhouse";
+import { INSTANCE_COL } from "@/lib/scope";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
-import { buildTree, serviceColor, type Span, type TraceLog } from "./tree";
+import { buildTree, serviceColor, serviceHref, type Span, type TraceLog } from "./tree";
 import Waterfall from "./waterfall";
 
 // The trace_id_ts lookup narrows the Timestamp range so the main table scan stays small.
 const SPANS_SQL = `
 WITH (SELECT (min(Start), max(End)) FROM otel_traces_trace_id_ts WHERE TraceId = {id:String}) AS b
-SELECT SpanId, ParentSpanId, ServiceName, SpanName, SpanKind, StatusCode, StatusMessage, Duration,
+SELECT SpanId, ParentSpanId, ServiceName, ${INSTANCE_COL} AS Instance, SpanName, SpanKind, StatusCode, StatusMessage, Duration,
   toUnixTimestamp64Micro(Timestamp) / 1000 AS StartMs, -- fractional ms so log offsets line up
   toUnixTimestamp64Nano(Timestamp) - min(toUnixTimestamp64Nano(Timestamp)) OVER () AS StartNs,
   SpanAttributes, ResourceAttributes,
@@ -26,7 +27,7 @@ WHERE TraceId = {id:String}
 // Logs can trail the last span slightly (async appenders), hence the margin.
 const LOG_LIMIT = 1000;
 const LOGS_SQL = `
-SELECT toUnixTimestamp64Micro(Timestamp) / 1000 AS ms, SpanId, SeverityNumber, ServiceName, Body
+SELECT toUnixTimestamp64Micro(Timestamp) / 1000 AS ms, SpanId, SeverityNumber, ServiceName, ${INSTANCE_COL} AS Instance, Body
 FROM otel_logs
 WHERE TraceId = {id:String}
   AND Timestamp BETWEEN fromUnixTimestamp64Milli({from:Int64}) - INTERVAL 1 MINUTE
@@ -80,6 +81,8 @@ async function TraceView({
 
   const root = spans[0];
   const services = [...new Set(spans.map((s) => s.ServiceName))];
+  // One chip per service instance involved, in call order.
+  const scopes = [...new Map(spans.map((s) => [`${s.ServiceName}\0${s.Instance}`, s])).values()];
   const totalNs = Math.max(...spans.map((s) => s.StartNs + s.Duration));
   const startMs = Math.min(...spans.map((s) => s.StartMs));
   const logs = await query<TraceLog>(LOGS_SQL, {
@@ -94,7 +97,13 @@ async function TraceView({
 
   const stats: [string, React.ReactNode][] = [
     [t.rootSpan, root.SpanName],
-    [t.rootService, root.ServiceName],
+    [
+      t.rootService,
+      <Link key="s" href={serviceHref(locale, root.ServiceName, root.Instance)} title={root.Instance || undefined} className="hover:underline">
+        {root.ServiceName}
+        {root.Instance && <span className="block truncate font-mono text-xs font-normal opacity-60">{root.Instance}</span>}
+      </Link>,
+    ],
     [t.totalDuration, ms.format(totalNs / 1e6)],
     [t.spanCount, num.format(spans.length)],
     [t.errors, <span key="e" className={errors ? "text-red-600 dark:text-red-400" : ""}>{num.format(errors)}</span>],
@@ -118,11 +127,16 @@ async function TraceView({
       </dl>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="opacity-60">{t.services}</span>
-        {services.map((s) => (
-          <span key={s} className="inline-flex items-center gap-1.5">
-            <span className={`size-2.5 rounded-sm ${serviceColor(services, s)}`} />
-            {s}
-          </span>
+        {scopes.map((s) => (
+          <Link
+            key={`${s.ServiceName}\0${s.Instance}`}
+            href={serviceHref(locale, s.ServiceName, s.Instance)}
+            className="inline-flex items-center gap-1.5 hover:underline"
+          >
+            <span className={`size-2.5 rounded-sm ${serviceColor(services, s.ServiceName)}`} />
+            {s.ServiceName}
+            {s.Instance && <span className="font-mono text-xs opacity-60">({s.Instance})</span>}
+          </Link>
         ))}
       </div>
       <Waterfall

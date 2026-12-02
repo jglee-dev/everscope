@@ -3,9 +3,10 @@ import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
+import { INSTANCE_COL } from "@/lib/scope";
+import { cardStatus, instanceStatus, RANK, status, type InstanceRow, type InstanceStatus, type Status } from "./instances";
 
 type Props = { locale: Locale; t: Dictionary["services"]; common: Dictionary["common"] };
-type Status = "normal" | "warning" | "critical";
 
 // Per-service + overall (total = 1) stats for the current 5 min and the 5 min before it.
 // null = no spans in that window. Windows lag 10s: spans arrive only after they finish (plus exporter batching).
@@ -36,19 +37,25 @@ const loadStats = cache(() =>
     GROUP BY GROUPING SETS ((ServiceName), ())`),
 );
 
-function status(errorPct: number, p95: number): Status {
-  if (errorPct >= 5 || p95 >= 2000) return "critical";
-  if (errorPct >= 1 || p95 >= 1000) return "warning";
-  return "normal";
-}
+// Per-instance stats for the current 5 min; `ago` = seconds since the instance's last span (stale -> "no data").
+const loadInstances = cache(async () =>
+  (await query<InstanceRow>(`
+    SELECT ServiceName AS service, ${INSTANCE_COL} AS id, count() AS n, countIf(StatusCode = 'Error') AS e,
+      quantile(0.95)(Duration) / 1e6 AS p95, dateDiff('second', max(Timestamp), now()) AS ago
+    FROM otel_traces
+    WHERE Timestamp >= now() - ${WINDOW + 10} AND Timestamp < now() - 10 AND SpanKind = 'Server' AND id != ''
+    GROUP BY service, id`)
+  ).map((r) => ({ ...r, status: instanceStatus(r) })),
+);
 
-const RANK: Record<Status, number> = { critical: 0, warning: 1, normal: 2 };
-const TEXT: Record<Status, string> = {
+const TEXT: Record<InstanceStatus, string> = {
   normal: "",
+  noData: "text-black/50 dark:text-white/50",
   warning: "text-amber-600 dark:text-amber-400",
   critical: "text-red-600 dark:text-red-400",
 };
-const DOT: Record<Status, string> = {
+const DOT: Record<InstanceStatus, string> = {
+  noData: "bg-black/25 dark:bg-white/30",
   normal: "bg-emerald-500",
   warning: "bg-amber-500",
   critical: "bg-red-500",
@@ -62,11 +69,10 @@ const TILE: Record<Status, string> = {
 const errPct = (e: number, n: number) => (n ? (e * 100) / n : 0);
 
 export async function KpiTiles({ locale, t, common }: Props) {
-  const rows = await loadStats();
+  const [rows, instances] = await Promise.all([loadStats(), loadInstances()]);
   const all = rows.find((r) => r.total);
   if (!all || all.n === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
 
-  const services = rows.filter((r) => !r.total);
   const err = errPct(all.e, all.n);
   const perr = all.pn ? errPct(all.pe, all.pn) : null;
   const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
@@ -80,11 +86,13 @@ export async function KpiTiles({ locale, t, common }: Props) {
     { label: t.kpi.errorRate, value: pct.format(err / 100), cur: err, prev: perr, status: status(err, 0) },
     { label: t.kpi.errors, value: n0.format(all.e), cur: all.e, prev: all.pn ? all.pe : null },
     {
-      label: t.kpi.services,
-      value: n0.format(services.filter((r) => r.n).length),
-      // A % change of a small count is noise; a service going silent shows up as a red health card instead.
+      label: t.kpi.instances,
+      // Stale (replaced/stopped) instances are not part of the fleet any more.
+      value: `${n0.format(instances.filter((i) => i.status === "normal").length)}/${n0.format(instances.filter((i) => i.status !== "noData").length)}`,
+      // A % change of a small count is noise; the health cards name the instance that is down or failing.
       cur: 0,
       prev: null,
+      status: cardStatus("normal", instances).status,
     },
   ];
 
@@ -120,8 +128,9 @@ function Delta({ cur, prev, locale, t }: { cur: number; prev: number | null; loc
 }
 
 export async function HealthCards({ locale, t, common }: Props) {
-  const [rows, buckets] = await Promise.all([
+  const [rows, instances, buckets] = await Promise.all([
     loadStats(),
+    loadInstances(),
     // Bucket index relative to ClickHouse's now() so app/DB clock skew can't shift the sparkline.
     query<Bucket>(`
       SELECT ServiceName AS name, least(intDiv(dateDiff('second', Timestamp, now() - 10), 10), ${BUCKETS - 1}) AS ago, count() AS c
@@ -137,7 +146,11 @@ export async function HealthCards({ locale, t, common }: Props) {
       const err = errPct(r.e, r.n);
       const p95 = r.n ? (r.p95 ?? 0) : 0;
       const silent = r.n === 0;
-      return { name: r.name, tps: r.n / WINDOW, p95, err, silent, status: silent ? "critical" as const : status(err, p95) };
+      const insts = instances
+        .filter((i) => i.service === r.name)
+        .sort((a, b) => RANK[a.status] - RANK[b.status] || a.id.localeCompare(b.id));
+      const card = cardStatus(silent ? "critical" : status(err, p95), insts);
+      return { name: r.name, tps: r.n / WINDOW, p95, err, silent, insts, ...card };
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status] || b.err - a.err || b.p95 - a.p95);
   if (cards.length === 0) return <p className="py-6 text-center text-sm opacity-60">{common.noData}</p>;
@@ -164,9 +177,11 @@ export async function HealthCards({ locale, t, common }: Props) {
               >
                 {c.name}
               </Link>
-              <span className={`flex shrink-0 items-center gap-1.5 text-xs font-medium ${TEXT[c.status]}`}>
-                <span className={`size-2 rounded-full ${DOT[c.status]}`} aria-hidden />
-                {c.silent ? t.noTraffic : t.status[c.status]}
+              <span className={`flex min-w-0 items-center gap-1.5 text-xs font-medium ${TEXT[c.status]}`}>
+                <span className={`size-2 shrink-0 rounded-full ${DOT[c.status]}`} aria-hidden />
+                <span className="truncate">
+                  {c.silent ? t.noTraffic : c.culprit ? t.instanceIs.replace("{instance}", c.culprit).replace("{status}", t.status[c.status]) : t.status[c.status]}
+                </span>
               </span>
             </div>
             <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
@@ -175,10 +190,38 @@ export async function HealthCards({ locale, t, common }: Props) {
               <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0)]} />
             </dl>
             <Sparkline values={series.get(c.name) ?? Array(BUCKETS).fill(0)} />
+            {c.insts.length > 0 && <Instances locale={locale} t={t} service={c.name} insts={c.insts} />}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+const SHOWN = 4; // shortcut: list is capped; the service page lists every instance.
+
+function Instances({ locale, t, service, insts }: Pick<Props, "locale" | "t"> & { service: string; insts: (InstanceRow & { status: InstanceStatus })[] }) {
+  const healthy = insts.filter((i) => i.status === "normal").length;
+  return (
+    <div className="mt-2 border-t border-black/10 pt-2 text-xs dark:border-white/10">
+      <div className="opacity-60">{t.instanceCount.replace("{healthy}", String(healthy)).replace("{total}", String(insts.filter((i) => i.status !== "noData").length))}</div>
+      <ul className="mt-1 space-y-0.5">
+        {insts.slice(0, SHOWN).map((i) => (
+          <li key={i.id} className={`flex items-center gap-1.5 ${i.status === "noData" ? "opacity-60" : ""}`}>
+            <span className={`size-1.5 shrink-0 rounded-full ${DOT[i.status]}`} aria-hidden />
+            <Link
+              href={`/${locale}/services/${encodeURIComponent(service)}?instance=${encodeURIComponent(i.id)}`}
+              title={i.id}
+              className="min-w-0 truncate font-mono hover:underline"
+            >
+              {i.id}
+            </Link>
+            <span className={`ml-auto shrink-0 ${TEXT[i.status]}`}>{t.status[i.status]}</span>
+          </li>
+        ))}
+        {insts.length > SHOWN && <li className="opacity-60">{t.moreInstances.replace("{n}", String(insts.length - SHOWN))}</li>}
+      </ul>
+    </div>
   );
 }
 

@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { Locale } from "@/i18n/config";
-import type { LogRecord, LogStrings } from "./log-row";
+import { toSearch, type LogFilters } from "@/lib/logs";
+import { instanceOf, type LogRecord, type LogStrings } from "./log-row";
 
 /**
  * A log row's <details>. The expanded panel (body, attributes, multi-KB stack traces) renders only once opened,
@@ -11,16 +12,19 @@ import type { LogRecord, LogStrings } from "./log-row";
  */
 export default function LogDetails({
   log,
+  filters,
   locale,
   t,
   children,
 }: {
   log: LogRecord;
+  filters: LogFilters;
   locale: Locale;
   t: LogStrings;
   children: ReactNode; // the <summary>
 }) {
   const [open, setOpen] = useState(false);
+  const instance = instanceOf(log);
   return (
     <details className="group" onToggle={(e) => setOpen(e.currentTarget.open)}>
       {children}
@@ -36,6 +40,20 @@ export default function LogDetails({
               >
                 {log.ServiceName}
               </Link>
+            </dd>
+            <dt className="opacity-60">{t.instance}</dt>
+            <dd className="font-mono break-all">
+              {instance ? (
+                <Link
+                  href={`/${locale}/logs?${toSearch(filters, { service: log.ServiceName, instance, before: undefined })}`}
+                  title={t.filterByInstance}
+                  className="text-sky-700 hover:underline dark:text-sky-400"
+                >
+                  {instance}
+                </Link>
+              ) : (
+                t.none
+              )}
             </dd>
             <dt className="opacity-60">{t.severityText}</dt>
             <dd className="font-mono">{log.SeverityText || t.none}</dd>

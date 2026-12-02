@@ -12,7 +12,7 @@ OpenTelemetry 기반 APM 대시보드 (제니퍼 스타일). Node / Next / Java 
 
 ```bash
 # 1. 수집 스택 + 샘플 앱 실행 (ClickHouse, Collector, kotlin-api, node-api, 트래픽 생성기)
-pnpm samples   # = docker compose up -d --build
+pnpm samples   # = docker compose up -d --build --remove-orphans
 
 # 2. 대시보드 실행
 pnpm install
@@ -37,7 +37,7 @@ http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en
 | 3000 | everscope (`pnpm dev -p <포트>`로 변경 가능) |
 | 4317 / 4318 | OTLP gRPC / HTTP (Collector) |
 | 8123 | ClickHouse HTTP (dev 계정 `otel` / `otel`) |
-| 3001, 8080 | 샘플 node-api, kotlin-api |
+| 8080, 8081 / 3001, 3002 | 샘플 kotlin-api-1, -2 / node-api-1, -2 |
 
 ### 확인 명령
 
@@ -74,6 +74,19 @@ docker compose exec clickhouse clickhouse-client --user otel --password otel -d 
   ```
 
 예시는 [samples/](samples/)에 있습니다.
+
+### 인스턴스 구분
+
+같은 서비스를 여러 프로세스(파드)로 띄우면 OTel 리소스 속성 `service.instance.id`로 인스턴스를 구분합니다.
+화면의 서비스 > 인스턴스 선택, 인스턴스별 상태·런타임 지표가 모두 이 값을 기준으로 합니다.
+샘플은 서비스마다 인스턴스 2개(kotlin-api-1/-2, node-api-1/-2)를 띄우며, kotlin-api-2는 일부러 오류·지연을 더 냅니다.
+
+```bash
+# Kubernetes라면 보통 파드 이름을 넣습니다
+OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME
+```
+
+값을 지정하지 않으면 에이전트가 재시작마다 임의의 UUID를 만들어, 이전 인스턴스는 60초 후 "데이터 없음"으로 표시됩니다.
 
 ## 구조
 

@@ -34,7 +34,7 @@ export default async function LogTable({ filters, locale, t }: { filters: LogFil
         <LogHeader t={t} />
         <ul aria-label={t.title}>
           {rows.map((log) => (
-            <LogRow key={log.id} log={log} locale={locale} t={t} />
+            <LogRow key={log.id} log={log} filters={filters} locale={locale} t={t} />
           ))}
         </ul>
       </div>

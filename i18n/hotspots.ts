@@ -16,6 +16,8 @@ export const en = {
   message: "Message",
   noErrors: "No errors in the last 5 minutes",
   noSlow: "Not enough calls yet",
+  slowestOn: "slowest: {instance}",
+  mostlyOn: "mostly {instance}",
 };
 
 export const ko: typeof en = {
@@ -35,4 +37,6 @@ export const ko: typeof en = {
   message: "메시지",
   noErrors: "최근 5분간 에러가 없습니다",
   noSlow: "아직 호출이 충분하지 않습니다",
+  slowestOn: "최장 호출: {instance}",
+  mostlyOn: "주로 {instance}",
 };

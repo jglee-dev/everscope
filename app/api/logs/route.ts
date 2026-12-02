@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   // parseFilters drops bad values silently (fine for a URL bar); an API caller should hear about them.
   const bad =
     (since !== undefined && (!/^\d{1,15}$/.test(rawSince!) || !Number.isSafeInteger(since))) ||
-    (["level", "traceId", "range", "service"] as const).some((k) => {
+    (["level", "traceId", "range", "service", "instance"] as const).some((k) => {
       const raw = sp.get(k)?.trim().toLowerCase();
       return raw && String(filters[k]).toLowerCase() !== raw;
     });

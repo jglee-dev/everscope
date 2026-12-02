@@ -1,5 +1,6 @@
 // Log explorer filters: parsed from the URL, turned into a bound-parameter WHERE clause over otel_logs.
 import { isLevel, minSeverity, type Level } from "./severity.ts";
+import { INSTANCE_COL } from "./scope.ts";
 
 // Histogram bucket size scales with the range (~60-72 bars).
 export const RANGES = {
@@ -13,6 +14,7 @@ export const ranges = Object.keys(RANGES) as Range[];
 
 export type LogFilters = {
   service?: string;
+  instance?: string; // service.instance.id; only meaningful with a service
   level?: Level; // minimum level
   q?: string;
   traceId?: string;
@@ -30,13 +32,16 @@ function get(sp: SearchParamsLike, key: string): string | undefined {
 
 export function parseFilters(sp: SearchParamsLike): LogFilters {
   const service = get(sp, "service");
+  const instance = get(sp, "instance");
   const level = get(sp, "level");
   const q = get(sp, "q");
   const traceId = get(sp, "traceId");
   const range = get(sp, "range");
   const before = get(sp, "before");
+  const svc = service && service.length <= 256 ? service : undefined;
   return {
-    service: service && service.length <= 256 ? service : undefined,
+    service: svc,
+    instance: svc && instance && instance.length <= 256 ? instance : undefined,
     level: level && isLevel(level) ? level : undefined,
     q: q?.slice(0, 256),
     traceId: traceId && /^[0-9a-f]{32}$/i.test(traceId) ? traceId.toLowerCase() : undefined,
@@ -62,6 +67,10 @@ export function buildWhere(f: LogFilters, { paging = true } = {}) {
   if (f.service) {
     where.push("ServiceName = {service:String}");
     params.service = f.service;
+  }
+  if (f.service && f.instance) {
+    where.push(`${INSTANCE_COL} = {instance:String}`);
+    params.instance = f.instance;
   }
   if (f.level) {
     where.push("SeverityNumber >= {minSeverity:UInt8}");

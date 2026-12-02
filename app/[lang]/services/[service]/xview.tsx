@@ -1,16 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/config";
 import { isDark } from "@/lib/theme";
 import type { Dictionary } from "@/i18n/dictionary";
 import { serviceColor } from "@/lib/service-color";
 
 // service omitted = all services (dashboard).
-export type XViewProps = { service?: string; locale: Locale; t: Dictionary["xview"]; height?: number };
+export type XViewProps = { service?: string; instance?: string; locale: Locale; t: Dictionary["xview"]; height?: number };
 
-type Point = { service: string; traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
+type Point = { service: string; instance: string; traceId: string; spanId: string; name: string; ts: number; durationMs: number; error: boolean };
 type Range = { t0: number; t1: number; d0: number; d1: number };
 type Drag = { x0: number; y0: number; x1: number; y1: number };
 
@@ -23,6 +23,9 @@ const PAD = { left: 56, right: 12, top: 12, bottom: 24 };
 
 const LIGHT = { grid: "#e4e4e7", axis: "#71717a", dot: "rgba(37,99,235,0.65)", err: "#dc2626", sel: "rgba(37,99,235,0.12)" };
 const DARK = { grid: "#27272a", axis: "#a1a1aa", dot: "rgba(96,165,250,0.7)", err: "#f87171", sel: "rgba(96,165,250,0.18)" };
+
+// The 8 distinct palette colours, picked by legend position so instances of one service never share a colour.
+const INSTANCE_COLORS = [...new Map(Array.from({ length: 64 }, (_, i) => serviceColor(String(i))).map((c) => [c.light, c])).values()];
 
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(v[k]));
 
@@ -44,8 +47,11 @@ function scales(w: number, h: number, now: number, yMax: number) {
   };
 }
 
-export default function XView({ service, locale, t, height = 288 }: XViewProps) {
+export default function XView({ service, instance, locale, t, height = 288 }: XViewProps) {
   const all = service === undefined;
+  // Legend toggles colour by service (all services) or by instance (one service, no instance chosen).
+  const legend = all || !instance;
+  const keyOf = (p: Point) => (all ? p.service : p.instance);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const points = useRef<Point[]>([]);
   const lastTs = useRef(0);
@@ -56,22 +62,28 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
   const [stats, setStats] = useState({ points: 0, errors: 0 });
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [services, setServices] = useState<string[]>([]); // sorted by name; colour comes from serviceColor(name)
+  // Legend entries. Services: sorted, colour from serviceColor(name). Instances: first-seen order, colour by position (stable as new ones appear).
+  const [keys, setKeys] = useState<string[]>([]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const colorOf = useCallback(
+    (key: string) => (all ? serviceColor(key) : INSTANCE_COLORS[Math.max(0, keys.indexOf(key)) % INSTANCE_COLORS.length]),
+    [all, keys],
+  );
 
-  // Reset selection when navigating to another service (component instance may be reused).
-  const [shownService, setShownService] = useState(service);
-  if (shownService !== service) {
-    setShownService(service);
+  // Reset selection when navigating to another service/instance (component instance may be reused).
+  const scope = `${service ?? ""}\n${instance ?? ""}`;
+  const [shownScope, setShownScope] = useState(scope);
+  if (shownScope !== scope) {
+    setShownScope(scope);
     setRange(null);
     setSelected([]);
-    setServices([]);
+    setKeys([]);
     setHidden(new Set());
   }
   useEffect(() => {
     points.current = [];
     lastTs.current = 0;
-  }, [service]);
+  }, [service, instance]);
 
   // Polling: fetch only what's new (with overlap), dedupe by span id, drop what left the window.
   useEffect(() => {
@@ -83,6 +95,7 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
       try {
         const qs = new URLSearchParams({ since: String(since) });
         if (service) qs.set("service", service);
+        if (service && instance) qs.set("instance", instance);
         const res = await fetch(`/api/xview?${qs}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as Point[];
@@ -94,9 +107,9 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
         const sorted = merged.map((p) => p.durationMs).sort((a, b) => a - b);
         yMax.current = niceMax(Math.max(10, (sorted[Math.floor(sorted.length * 0.98)] ?? 0) * 1.1));
         setStats({ points: merged.length, errors: merged.filter((p) => p.error).length });
-        setServices((prev) => {
-          const added = [...new Set(fresh.map((p) => p.service))].filter((n) => !prev.includes(n));
-          return added.length ? prev.concat(added).sort() : prev;
+        setKeys((prev) => {
+          const added = [...new Set(fresh.map((p) => (all ? p.service : p.instance)))].filter((n) => !prev.includes(n)).sort();
+          return !added.length ? prev : all ? prev.concat(added).sort() : prev.concat(added);
         });
         setFailed(false);
       } catch {
@@ -109,7 +122,7 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
       alive = false;
       clearInterval(id);
     };
-  }, [service, paused]);
+  }, [service, instance, all, paused]);
 
   // Draw every frame so the time axis scrolls smoothly.
   useEffect(() => {
@@ -180,11 +193,12 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
         ctx.fillRect(x0, y0, s.x(range.t1) - x0, s.y(range.d0) - y0);
       }
       // Normal first, errors on top so they are never hidden.
-      ctx.globalAlpha = all ? 0.75 : 1;
+      ctx.globalAlpha = legend ? 0.75 : 1;
       for (const err of [false, true]) {
         for (const p of points.current) {
-          if (p.error !== err || hidden.has(p.service)) continue;
-          ctx.fillStyle = err ? c.err : all ? serviceColor(p.service)[dark ? "dark" : "light"] : c.dot;
+          const key = all ? p.service : p.instance;
+          if (p.error !== err || hidden.has(key)) continue;
+          ctx.fillStyle = err ? c.err : legend ? colorOf(key)[dark ? "dark" : "light"] : c.dot;
           ctx.fillRect(s.x(p.ts) - 1.5, s.y(p.durationMs) - 1.5, 3, 3);
         }
         ctx.globalAlpha = 1;
@@ -203,13 +217,13 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [range, locale, t.unitMs, all, hidden]);
+  }, [range, locale, t.unitMs, all, legend, hidden, colorOf]);
 
   const select = (r: Range) => {
     setRange(r);
     setSelected(
       points.current
-        .filter((p) => !hidden.has(p.service) && p.ts >= r.t0 && p.ts <= r.t1 && p.durationMs >= r.d0 && p.durationMs <= r.d1)
+        .filter((p) => !hidden.has(keyOf(p)) && p.ts >= r.t0 && p.ts <= r.t1 && p.durationMs >= r.d0 && p.durationMs <= r.d1)
         .sort((a, b) => b.durationMs - a.durationMs),
     );
   };
@@ -254,13 +268,13 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
         <span className="text-zinc-500 dark:text-zinc-400">{t.window}</span>
         <span>{summary}</span>
         <span className="flex flex-wrap items-center gap-3 text-zinc-500 dark:text-zinc-400">
-          {all ? (
-            services.map((name) => (
+          {legend ? (
+            keys.map((name) => (
               <button
                 key={name}
                 type="button"
                 aria-pressed={!hidden.has(name)}
-                title={fill(t.toggleService, { service: name })}
+                title={fill(t.toggleService, { service: name || t.unknownInstance })}
                 onClick={() =>
                   setHidden((h) => {
                     const next = new Set(h);
@@ -272,10 +286,10 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
               >
                 <span
                   className="inline-block size-2 bg-(--c) dark:bg-(--cd)"
-                  style={{ "--c": serviceColor(name).light, "--cd": serviceColor(name).dark } as React.CSSProperties}
+                  style={{ "--c": colorOf(name).light, "--cd": colorOf(name).dark } as React.CSSProperties}
                   aria-hidden
                 />
-                {name}
+                {name || t.unknownInstance}
               </button>
             ))
           ) : (
@@ -355,6 +369,7 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
                   <tr>
                     <th className="py-1 pr-4 font-medium">{t.colTime}</th>
                     {all && <th className="py-1 pr-4 font-medium">{t.colService}</th>}
+                    <th className="py-1 pr-4 font-medium">{t.colInstance}</th>
                     <th className="py-1 pr-4 font-medium">{t.colName}</th>
                     <th className="py-1 pr-4 text-right font-medium">{t.colDuration}</th>
                     <th className="py-1 font-medium">{t.colStatus}</th>
@@ -374,6 +389,18 @@ export default function XView({ service, locale, t, height = 288 }: XViewProps) 
                           </Link>
                         </td>
                       )}
+                      <td className="py-1 pr-4 whitespace-nowrap">
+                        {p.instance ? (
+                          <Link
+                            href={`/${locale}/services/${encodeURIComponent(p.service)}?instance=${encodeURIComponent(p.instance)}`}
+                            className="text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            {p.instance}
+                          </Link>
+                        ) : (
+                          t.unknownInstance
+                        )}
+                      </td>
                       <td className="py-1 pr-4">
                         <Link href={`/${locale}/traces/${p.traceId}`} className="text-blue-600 hover:underline dark:text-blue-400">
                           {p.name}

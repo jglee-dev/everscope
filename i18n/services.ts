@@ -10,7 +10,7 @@ export const en = {
     p95: "p95 (ms)",
     errorRate: "Error rate",
     errors: "Errors",
-    services: "Active services",
+    instances: "Instances (healthy/total)",
   },
   health: "Service health",
   tps: "TPS",
@@ -18,7 +18,10 @@ export const en = {
   errorRate: "Error rate",
   noTraffic: "No traffic",
   new: "new",
-  status: { normal: "Normal", warning: "Warning", critical: "Critical" },
+  status: { normal: "Normal", warning: "Warning", critical: "Critical", noData: "No data" },
+  instanceIs: "{instance} {status}",
+  instanceCount: "Instances {healthy}/{total} healthy",
+  moreInstances: "+{n} more",
 };
 
 export const ko: typeof en = {
@@ -32,7 +35,7 @@ export const ko: typeof en = {
     p95: "p95 (ms)",
     errorRate: "에러율",
     errors: "에러 수",
-    services: "활성 서비스",
+    instances: "인스턴스 (정상/전체)",
   },
   health: "서비스 상태",
   tps: "TPS",
@@ -40,5 +43,8 @@ export const ko: typeof en = {
   errorRate: "에러율",
   noTraffic: "트래픽 없음",
   new: "신규",
-  status: { normal: "정상", warning: "경고", critical: "위험" },
+  status: { normal: "정상", warning: "경고", critical: "위험", noData: "데이터 없음" },
+  instanceIs: "{instance} {status}",
+  instanceCount: "인스턴스 {healthy}/{total} 정상",
+  moreInstances: "외 {n}개",
 };
