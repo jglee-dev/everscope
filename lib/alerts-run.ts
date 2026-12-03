@@ -1,0 +1,104 @@
+// In-process alert scheduler (Node runtime only; started from instrumentation.ts when TEAMS_WEBHOOK_URL is set).
+// shortcut: with several app replicas each one evaluates and sends, so alerts repeat per replica;
+// move evaluation to a single scheduler (cron job or leader election) when scaling out.
+import { exec, query } from "@/lib/clickhouse";
+import { INSTANCE_COL } from "@/lib/scope";
+import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, type InstanceRow, type Latest, type ServiceRow } from "@/lib/alerts";
+
+const DDL = `
+CREATE TABLE IF NOT EXISTS everscope_alerts (
+  ts DateTime64(3), key String, rule LowCardinality(String), service String, instance String,
+  state LowCardinality(String), summary String
+) ENGINE = MergeTree ORDER BY (key, ts) TTL toDateTime(ts) + INTERVAL 30 DAY`;
+
+// Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
+const SERVICES = `
+SELECT ServiceName AS service, count() AS n, countIf(StatusCode = 'Error') AS e, quantile(0.95)(Duration) / 1e6 AS p95
+FROM otel_traces
+WHERE Timestamp >= now() - 310 AND Timestamp < now() - 10 AND SpanKind = 'Server'
+GROUP BY service`;
+
+// Instances seen in the last 15 minutes from any signal; older ones are gone (restarts get new ids).
+const INSTANCES = `
+SELECT ServiceName AS service, inst AS instance, dateDiff('second', max(t1), now()) AS ago, dateDiff('second', min(t0), now()) AS since
+FROM (
+  SELECT ServiceName, ${INSTANCE_COL} AS inst, min(Timestamp) AS t0, max(Timestamp) AS t1 FROM otel_traces
+  WHERE Timestamp >= now() - INTERVAL 15 MINUTE GROUP BY ServiceName, inst
+  UNION ALL
+  SELECT ServiceName, ${INSTANCE_COL}, min(Timestamp), max(Timestamp) FROM otel_logs
+  WHERE Timestamp >= now() - INTERVAL 15 MINUTE GROUP BY ServiceName, ${INSTANCE_COL}
+  UNION ALL
+  SELECT ServiceName, ${INSTANCE_COL}, min(TimeUnix), max(TimeUnix) FROM otel_metrics_gauge
+  WHERE TimeUnix >= now() - INTERVAL 15 MINUTE GROUP BY ServiceName, ${INSTANCE_COL}
+)
+WHERE service != '' AND instance != ''
+GROUP BY service, instance`;
+
+const LATEST = `
+SELECT key, argMax(rule, ts) AS rule, argMax(service, ts) AS service, argMax(instance, ts) AS instance,
+  argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age
+FROM everscope_alerts
+WHERE ts >= now() - INTERVAL 7 DAY
+GROUP BY key`;
+
+const INSERT = `
+INSERT INTO everscope_alerts (ts, key, rule, service, instance, state, summary)
+SELECT now64(3), {key:String}, {rule:String}, {service:String}, {instance:String}, {state:String}, {summary:String}`;
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
+
+let tableReady = false;
+
+async function tick(url: URL, opts: CardOptions) {
+  if (!tableReady) {
+    await exec(DDL);
+    tableReady = true;
+  }
+  const [services, instances, latest] = await Promise.all([query<ServiceRow>(SERVICES), query<InstanceRow>(INSTANCES), query<Latest>(LATEST)]);
+  for (const a of evaluate(services, instances, latest)) {
+    const summary = a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms` : `ago=${a.ago ?? "-"}s`;
+    try {
+      await send(url, buildCard(a, opts));
+      // Recorded only after a successful send, so a failed send is retried next tick.
+      await exec(INSERT, { key: a.key, rule: a.rule, service: a.service, instance: a.instance, state: a.state, summary });
+      console.log(`[alerts] sent ${a.state} ${a.key}`);
+    } catch (err) {
+      console.error(`[alerts] ${a.state} ${a.key} not sent: ${message(err)}`);
+    }
+  }
+}
+
+export function startAlerts() {
+  const g = globalThis as { __everscopeAlerts?: boolean };
+  if (g.__everscopeAlerts) return; // register() can run again on dev HMR
+  g.__everscopeAlerts = true;
+
+  const url = webhookUrl(process.env.TEAMS_WEBHOOK_URL);
+  if (!url) {
+    console.error("[alerts] TEAMS_WEBHOOK_URL must be an https URL; Teams alerts disabled");
+    return;
+  }
+  const baseUrl = process.env.EVERSCOPE_URL || "http://localhost:3000";
+  if (!["http:", "https:"].includes(URL.parse(baseUrl)?.protocol ?? "")) {
+    console.error("[alerts] EVERSCOPE_URL must be an http(s) URL such as https://apm.example.com; Teams alerts disabled");
+    return;
+  }
+  const opts: CardOptions = { locale: alertLocale(process.env.ALERT_LOCALE), baseUrl };
+  // Capped at a day: above ~24.8 days setInterval overflows and fires every 1 ms.
+  const sec = Math.min(86_400, Math.max(15, Number(process.env.ALERT_INTERVAL_SEC) || 60));
+  let running = false;
+  const run = async () => {
+    if (running) return; // previous tick still in flight
+    running = true;
+    try {
+      await tick(url, opts);
+    } catch (err) {
+      console.error(`[alerts] evaluation failed: ${message(err)}`);
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(run, sec * 1000).unref();
+  void run();
+  console.log(`[alerts] Teams alerts on, every ${sec}s`);
+}
