@@ -19,6 +19,8 @@ pnpm install
 pnpm dev
 ```
 
+한 번에 실행하려면 `pnpm local` (= `pnpm samples && next dev`). Next는 프로젝트당 dev 서버를 하나만 허용하므로 이미 떠 있으면 그 서버를 쓰세요.
+
 http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en`으로 이동합니다.
 샘플 트래픽이 쌓이기까지 10~20초 정도 걸립니다.
 
