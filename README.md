@@ -105,6 +105,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME,service.version=$APP_VERS
 ## Teams 알림
 
 장애가 나면 대시보드를 보고 있지 않아도 Teams 채널로 카드가 옵니다. `TEAMS_WEBHOOK_URL`이 있을 때만 켜집니다.
+자세한 연동 방법, 카드 종류, 로컬 테스트, 문제 해결은 [docs/teams-webhook.md](docs/teams-webhook.md)를 보세요.
 
 1. Teams 채널 → `…` → **Workflows** → "Post to a channel when a webhook request is received"(웹후크 요청이 수신되면 채널에 게시) 템플릿으로 워크플로를 만들고, 마지막에 나오는 URL을 복사합니다. (레거시 Office 365 Incoming Webhook 커넥터는 Microsoft가 폐기 중이므로 Workflows를 쓰세요)
 2. `.env`에 설정 (URL은 비밀번호처럼 다루고 커밋하지 마세요)
