@@ -26,8 +26,9 @@ export function parseScope(sp: Source): Scope {
 /**
  * WHERE fragment (starting with " AND ...", or "") + bound params. Values are never interpolated.
  * Pass `service` only if the caller has not already filtered on it. Param names: service, instances.
+ * `instanceCol` is the instance id column (the span rollup stores it as `instance`).
  */
-export function scopeWhere(scope: Partial<Scope>): { sql: string; params: Record<string, string | string[]> } {
+export function scopeWhere(scope: Partial<Scope>, instanceCol = INSTANCE_COL): { sql: string; params: Record<string, string | string[]> } {
   let sql = "";
   const params: Record<string, string | string[]> = {};
   if (scope.service) {
@@ -35,7 +36,7 @@ export function scopeWhere(scope: Partial<Scope>): { sql: string; params: Record
     params.service = scope.service;
   }
   if (scope.instances?.length) {
-    sql += ` AND ${INSTANCE_COL} IN {instances:Array(String)}`;
+    sql += ` AND ${instanceCol} IN {instances:Array(String)}`;
     params.instances = scope.instances;
   }
   return { sql, params };

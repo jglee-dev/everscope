@@ -15,6 +15,7 @@ export const en = {
   perInstance: "one line per instance",
   unknownInstance: "(no instance id)",
   empty: "No runtime metrics for this service in the last 15 minutes. Only JVM and Node.js agents report them.",
+  retentionNote: "Logs and instance heap/CPU are kept for 72 hours, so they cover at most the last 72 hours of this range.",
 };
 
 export const ko: typeof en = {
@@ -33,4 +34,5 @@ export const ko: typeof en = {
   perInstance: "인스턴스별로 표시",
   unknownInstance: "(인스턴스 ID 없음)",
   empty: "최근 15분 동안 이 서비스의 런타임 지표가 없습니다. JVM과 Node.js 에이전트만 수집합니다.",
+  retentionNote: "로그와 인스턴스 힙·CPU는 72시간만 보관되어, 이 기간 중 최근 72시간까지만 표시됩니다.",
 };

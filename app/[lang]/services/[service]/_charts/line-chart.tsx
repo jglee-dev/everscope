@@ -36,7 +36,14 @@ export default function LineChart({
   className?: string;
 }) {
   const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  // Ticks need the date when the chart crosses midnight (24h/7d), or the same clock time appears twice.
+  const multiDay = times.length > 1 && new Date(times[0] * 1000).toDateString() !== new Date(times[times.length - 1] * 1000).toDateString();
+  const time = new Intl.DateTimeFormat(locale, {
+    ...(multiDay && { month: "numeric", day: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
   const finite = (vs: number[]) => vs.filter(Number.isFinite);
   const yMax = Math.max(1e-9, ...series.flatMap((s) => finite(s.values)));
   const x = (i: number) => PAD.left + (i / Math.max(1, times.length - 1)) * (W - PAD.left - PAD.right);
