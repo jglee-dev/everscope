@@ -1,0 +1,39 @@
+// Server Components only: next/root-params fails the build if imported from a Client Component.
+// Client Components receive their strings (and locale) as props.
+import { lang } from "next/root-params";
+import { notFound } from "next/navigation";
+import { hasLocale, type Locale } from "./config";
+import * as common from "./common";
+import * as services from "./services";
+import * as service from "./service";
+import * as trace from "./trace";
+import * as xview from "./xview";
+import * as runtime from "./runtime";
+import * as traffic from "./traffic";
+import * as hotspots from "./hotspots";
+import * as resources from "./resources";
+import * as logs from "./logs";
+
+export async function getLocale(): Promise<Locale> {
+  const value = await lang();
+  if (!hasLocale(value)) notFound();
+  return value;
+}
+
+export async function getDictionary() {
+  const l = await getLocale();
+  return {
+    common: common[l],
+    services: services[l],
+    service: service[l],
+    trace: trace[l],
+    xview: xview[l],
+    runtime: runtime[l],
+    traffic: traffic[l],
+    hotspots: hotspots[l],
+    resources: resources[l],
+    logs: logs[l],
+  };
+}
+
+export type Dictionary = Awaited<ReturnType<typeof getDictionary>>;

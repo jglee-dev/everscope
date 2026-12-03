@@ -1,0 +1,81 @@
+# Local dev stack: sample apps -> OTel Collector -> ClickHouse.
+# Credentials here are dev-only.
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3
+    environment:
+      CLICKHOUSE_DB: otel
+      CLICKHOUSE_USER: otel
+      CLICKHOUSE_PASSWORD: otel
+    ports: ["8123:8123", "9000:9000"]
+    volumes: [clickhouse-data:/var/lib/clickhouse]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "otel", "--password", "otel", "-q", "SELECT 1"]
+      interval: 3s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./otel/collector.yaml:/etc/otelcol/config.yaml:ro"]
+    # Host ports are overridable (e.g. in .env) when another local collector already owns 4317/4318.
+    ports: ["${OTLP_GRPC_PORT:-4317}:4317", "${OTLP_HTTP_PORT:-4318}:4318"]
+    # Exits if ClickHouse/DNS is briefly unreachable at start; come back instead of staying dead.
+    restart: unless-stopped
+    depends_on:
+      clickhouse: { condition: service_healthy }
+
+  # Two instances per service, as in production. service.instance.id is set explicitly so
+  # instances have readable, stable names (in Kubernetes this is usually the pod name).
+  kotlin-api-1: &kotlin
+    build: ./samples/kotlin-api
+    environment: &kotlin-env
+      OTEL_SERVICE_NAME: kotlin-api
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-1
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_METRIC_EXPORT_INTERVAL: "10000"
+      ERROR_PERCENT: "0"
+    ports: ["8080:8080"]
+    depends_on: [otel-collector]
+
+  # Deliberately less healthy, so instance comparison has something to show.
+  kotlin-api-2:
+    <<: *kotlin
+    environment:
+      <<: *kotlin-env
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-2
+      ERROR_PERCENT: "6"
+      SLOW_PERCENT: "15"
+    ports: ["8081:8080"]
+
+  node-api-1: &node
+    build: ./samples/node-api
+    environment: &node-env
+      OTEL_SERVICE_NAME: node-api
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-1
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_METRIC_EXPORT_INTERVAL: "10000"
+      KOTLIN_API_URLS: http://kotlin-api-1:8080,http://kotlin-api-2:8080
+    ports: ["3001:3001"]
+    depends_on: [kotlin-api-1, kotlin-api-2]
+
+  node-api-2:
+    <<: *node
+    environment:
+      <<: *node-env
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-2
+    ports: ["3002:3001"]
+
+  # Steady traffic so dashboards have data during development (alternates node instances).
+  loadgen:
+    image: busybox:1.37
+    command: ["sh", "-c", "while true; do wget -q -O /dev/null http://node-api-1:3001/order; wget -q -O /dev/null http://node-api-2:3001/order; sleep 0.2; done"]
+    depends_on: [node-api-1, node-api-2]
+
+volumes:
+  clickhouse-data:

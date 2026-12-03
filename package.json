@@ -6,7 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test",
+    "samples": "docker compose up -d --build --remove-orphans",
+    "samples:down": "docker compose down",
+    "local": "pnpm samples && next dev"
   },
   "dependencies": {
     "next": "16.4.6",
