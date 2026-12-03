@@ -5,8 +5,11 @@ export type Status = "normal" | "warning" | "critical";
 export type InstanceStatus = Status | "noData";
 export type InstanceRow = { service: string; id: string; n: number; e: number; p95: number; ago: number };
 
+/** Critical thresholds; exported so alert cards can state the rule they crossed. */
+export const CRITICAL = { errorPct: 5, p95: 2000 };
+
 export function status(errorPct: number, p95: number): Status {
-  if (errorPct >= 5 || p95 >= 2000) return "critical";
+  if (errorPct >= CRITICAL.errorPct || p95 >= CRITICAL.p95) return "critical";
   if (errorPct >= 1 || p95 >= 1000) return "warning";
   return "normal";
 }

@@ -17,6 +17,15 @@ export function encodeParam(v: Param): string {
  * referenced in SQL as {name:Type} — ClickHouse binds them server-side.
  */
 export async function query<T>(sql: string, params: Record<string, Param> = {}): Promise<T[]> {
+  return ((await (await post(sql, params)).json()) as { data: T[] }).data;
+}
+
+/** Run a statement with no result set (DDL, INSERT ... SELECT {p:Type}); same param binding as query(). */
+export async function exec(sql: string, params: Record<string, Param> = {}): Promise<void> {
+  await (await post(sql, params)).text();
+}
+
+async function post(sql: string, params: Record<string, Param>): Promise<Response> {
   const qs = new URLSearchParams({
     database: DATABASE,
     default_format: "JSON",
@@ -29,7 +38,9 @@ export async function query<T>(sql: string, params: Record<string, Param> = {}):
     body: sql,
     headers: { "X-ClickHouse-User": USER, "X-ClickHouse-Key": PASSWORD },
     cache: "no-store",
+    // A stalled ClickHouse must fail the call, not hang it (the alert scheduler skips ticks while one is in flight).
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`ClickHouse ${res.status}: ${(await res.text()).slice(0, 500)}`);
-  return ((await res.json()) as { data: T[] }).data;
+  return res;
 }

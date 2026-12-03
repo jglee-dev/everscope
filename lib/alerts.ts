@@ -1,0 +1,148 @@
+// Teams alerts: rule evaluation -> transitions, Adaptive Card building and sending.
+// Pure apart from send(); no next/* imports so node:test and scripts/send-test-alert.ts can load it.
+import { CRITICAL, status } from "../app/[lang]/_dashboard/instances.ts";
+import { INSTANCE_STALE_SEC } from "./scope.ts";
+import * as dict from "../i18n/alerts.ts";
+
+export type Rule = "service_critical" | "instance_down";
+export type ServiceRow = { service: string; n: number; e: number; p95: number };
+/** `ago` = seconds since its last data, `since` = seconds since its first data in the 15-minute window. */
+export type InstanceRow = { service: string; instance: string; ago: number; since: number };
+/** Latest recorded state per key; `age` = seconds since that row (from ClickHouse's clock). */
+export type Latest = { key: string; rule: Rule; service: string; instance: string; state: "firing" | "resolved"; age: number };
+
+export type Alert = {
+  key: string;
+  rule: Rule;
+  state: "firing" | "resolved";
+  service: string;
+  instance: string;
+  /** Current measurements, when there are any. */
+  n?: number;
+  errorPct?: number;
+  p95?: number;
+  ago?: number;
+  /** RESOLVED only: seconds since it fired. */
+  lasted?: number;
+};
+
+/** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */
+export const MIN_SAMPLE = 20;
+/** A new instance that started up to this long before the old one went quiet still counts as its replacement (rolling deploys). */
+const REPLACE_SLACK_SEC = 120;
+
+const keyOf = (rule: Rule, service: string, instance = "") => `${rule}|${service}|${instance}`;
+
+/**
+ * Alerts to send this tick: FIRING for keys failing now that are not already firing,
+ * RESOLVED for keys still firing that no longer fail. `instances` = everything seen in the last 15 minutes.
+ */
+export function evaluate(services: ServiceRow[], instances: InstanceRow[], latest: Latest[]): Alert[] {
+  const failing = new Map<string, Alert>();
+  const current = new Map<string, Partial<Alert>>();
+  for (const s of services) {
+    const errorPct = s.n ? (s.e * 100) / s.n : 0;
+    const a: Alert = { key: keyOf("service_critical", s.service), rule: "service_critical", state: "firing", service: s.service, instance: "", n: s.n, errorPct, p95: s.p95 };
+    current.set(a.key, a);
+    if (s.n >= MIN_SAMPLE && status(errorPct, s.p95) === "critical") failing.set(a.key, a);
+  }
+  for (const i of instances) {
+    const a: Alert = { key: keyOf("instance_down", i.service, i.instance), rule: "instance_down", state: "firing", service: i.service, instance: i.instance, ago: i.ago };
+    current.set(a.key, a);
+    // Restarts and deploys come back under a new instance id: a live sibling that started around when this one went quiet.
+    const replaced = instances.some((j) => j.service === i.service && j.instance !== i.instance && j.ago <= INSTANCE_STALE_SEC && j.since <= i.ago + REPLACE_SLACK_SEC);
+    if (i.ago > INSTANCE_STALE_SEC && !replaced) failing.set(a.key, a);
+  }
+
+  const firing = new Map(latest.filter((l) => l.state === "firing").map((l) => [l.key, l]));
+  const out = [...failing.values()].filter((a) => !firing.has(a.key));
+  for (const l of firing.values()) {
+    if (failing.has(l.key)) continue;
+    const now = current.get(l.key);
+    // Too little or no traffic is not a recovery (an outage often cuts traffic): keep it open.
+    if (l.rule === "service_critical" && (now?.n ?? 0) < MIN_SAMPLE) continue;
+    const { key, rule, service, instance } = l;
+    out.push({ ...now, key, rule, service, instance, state: "resolved", lasted: l.age });
+  }
+  return out;
+}
+
+export type CardOptions = { locale: "ko" | "en"; baseUrl: string; test?: boolean };
+
+export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
+  const t = dict[locale];
+  const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const dur = (sec: number) => {
+    const s = Math.max(0, Math.round(sec));
+    if (s >= 3600) return t.hour.replace("{h}", String(Math.floor(s / 3600))).replace("{m}", String(Math.floor(s / 60) % 60));
+    return s >= 60 ? t.min.replace("{m}", String(Math.floor(s / 60))).replace("{s}", String(s % 60)) : t.sec.replace("{s}", String(s));
+  };
+
+  const firing = a.state === "firing";
+  // An instance that resolved without reporting again (aged out or replaced) is not a recovery.
+  const closed = !firing && a.rule === "instance_down" && (a.ago === undefined || a.ago > INSTANCE_STALE_SEC);
+  const label = firing ? t.firing : closed ? t.closed : t.resolved;
+  const title = `${test ? `[${t.test}] ` : ""}[${label}] ${t.rules[a.rule]}: ${a.service}${a.instance ? ` / ${a.instance}` : ""}`;
+  // Service and instance names come from telemetry, so they appear only in the title, a TextRun (plain text, no markdown).
+  const facts: [string, string][] = [];
+  if (a.rule === "service_critical") {
+    if (a.n !== undefined) {
+      facts.push([t.errorRate, `${num.format(a.errorPct ?? 0)}%`], [t.p95, `${num.format(a.p95 ?? 0)} ms`], [t.transactions, num.format(a.n)]);
+    }
+    facts.push([t.condition, t.criticalRule.replace("{e}", String(CRITICAL.errorPct)).replace("{p}", String(CRITICAL.p95))], [t.window, t.last5m]);
+  } else {
+    facts.push([t.lastData, a.ago === undefined ? t.noData : t.ago.replace("{d}", dur(a.ago))], [t.condition, t.staleRule.replace("{s}", String(INSTANCE_STALE_SEC))]);
+  }
+  if (a.lasted !== undefined) facts.push([t.lasted, dur(a.lasted)]);
+
+  const url = new URL(`${baseUrl.replace(/\/+$/, "")}/${locale}/services/${encodeURIComponent(a.service)}`);
+  if (a.instance) url.searchParams.set("instance", a.instance);
+
+  const body: object[] = [
+    { type: "RichTextBlock", inlines: [{ type: "TextRun", text: title, weight: "Bolder", size: "Medium", color: firing ? "Attention" : closed ? "Warning" : "Good" }] },
+    { type: "FactSet", facts: facts.map(([title, value]) => ({ title, value })) },
+  ];
+  if (closed) body.push({ type: "TextBlock", text: t.closedNote, wrap: true });
+  if (test) body.push({ type: "TextBlock", text: t.testNote, wrap: true, isSubtle: true });
+
+  // Message envelope accepted by both Teams Workflows webhooks and legacy Office 365 connectors.
+  return {
+    type: "message",
+    attachments: [
+      {
+        contentType: "application/vnd.microsoft.card.adaptive",
+        content: {
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          type: "AdaptiveCard",
+          version: "1.4",
+          body,
+          actions: [{ type: "Action.OpenUrl", title: t.open, url: url.toString() }],
+        },
+      },
+    ],
+  };
+}
+
+/** The webhook URL if usable: https, or http only to localhost for local testing. */
+export function webhookUrl(raw: string | undefined): URL | undefined {
+  try {
+    const u = new URL(raw ?? "");
+    if (u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname))) return u;
+  } catch {}
+  return undefined;
+}
+
+/** POST a card; throws on non-2xx (Workflows answers 202). Errors never include the URL (it is a secret). */
+export async function send(url: URL, card: object): Promise<number> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal: AbortSignal.timeout(10_000) });
+  } catch (err) {
+    const cause = (err as { cause?: { code?: string } }).cause?.code;
+    throw new Error(`Teams webhook request failed: ${(err as Error).name}${cause ? ` (${cause})` : ""}`);
+  }
+  if (!res.ok) throw new Error(`Teams webhook answered ${res.status}`);
+  return res.status;
+}
+
+export const alertLocale = (v: string | undefined): "ko" | "en" => (v === "en" ? "en" : "ko");
