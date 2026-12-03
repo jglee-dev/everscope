@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { currentScope, logsHref, scopeHref } from "./scope-url.ts";
+import { currentScope, scopedHref, scopeHref } from "./scope-url.ts";
 
 const sp = (s: string) => new URLSearchParams(s);
 
@@ -35,7 +35,14 @@ test("on the dashboard and trace pages a service opens its page", () => {
   assert.equal(scopeHref("/en/traces/abc", sp(""), {}), "/en");
 });
 
-test("logsHref carries service and every instance, instances only with a service", () => {
-  assert.equal(logsHref("ko", { service: "a", instances: ["a-1", "a-2"] }), "/ko/logs?service=a&instance=a-1&instance=a-2");
-  assert.equal(logsHref("ko", { instances: ["a-1"] }), "/ko/logs");
+test("scopedHref carries service and every instance, instances only with a service", () => {
+  assert.equal(scopedHref("ko", "logs", { service: "a", instances: ["a-1", "a-2"] }), "/ko/logs?service=a&instance=a-1&instance=a-2");
+  assert.equal(scopedHref("ko", "errors", { instances: ["a-1"] }), "/ko/errors");
+  assert.equal(scopedHref("en", "calls", { service: "a", instances: [] }), "/en/calls?service=a");
+});
+
+test("errors and calls keep their query like logs; a detail page goes back to its list", () => {
+  assert.equal(scopeHref("/ko/errors", sp("range=1h&service=a"), { service: "b" }), "/ko/errors?range=1h&service=b");
+  assert.equal(scopeHref("/ko/calls", sp("kind=http&service=a"), {}), "/ko/calls?kind=http");
+  assert.equal(scopeHref("/ko/errors/abc123", sp("range=1h&service=a"), { service: "b" }), "/ko/errors?service=b");
 });
