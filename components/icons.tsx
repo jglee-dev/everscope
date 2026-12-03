@@ -46,6 +46,16 @@ export const DashboardIcon = (p: Props) => (
   </Svg>
 );
 
+/** Topology: three nodes joined by links. */
+export const TopologyIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="5" cy="12" r="2.5" />
+    <circle cx="19" cy="5" r="2.5" />
+    <circle cx="19" cy="19" r="2.5" />
+    <path d="M7.3 10.9l9.4-4.8M7.3 13.1l9.4 4.8" />
+  </Svg>
+);
+
 export const LogsIcon = (p: Props) => (
   <Svg {...p}>
     <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
