@@ -9,6 +9,9 @@
     "lint": "eslint",
     "test": "node --test",
     "alerts:test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/send-test-alert.ts",
+    "user:add": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts add",
+    "user:passwd": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts passwd",
+    "user:disable": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts disable",
     "samples": "docker compose up -d --build --remove-orphans",
     "samples:down": "docker compose down",
     "local": "pnpm samples && next dev"

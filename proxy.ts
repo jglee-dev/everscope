@@ -1,16 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { locales, pickLocale } from "@/i18n/config";
+import { decide } from "@/lib/auth/guard";
+import { authSecret, SESSION_COOKIE, verifySession } from "@/lib/auth/session";
 
-// Redirect locale-less paths (/services/x) to /{locale}/services/x based on Accept-Language.
-export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  if (locales.some((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`))) return;
-
-  request.nextUrl.pathname = `/${pickLocale(request.headers.get("accept-language"))}${pathname}`;
-  return NextResponse.redirect(request.nextUrl);
+// Locale redirect (/services/x → /{locale}/services/x by Accept-Language) and the login guard; the rules live in lib/auth/guard.ts.
+export async function proxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const secret = authSecret();
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const d = decide({
+    pathname,
+    search,
+    acceptLanguage: request.headers.get("accept-language"),
+    authed: !!(secret && token && (await verifySession(token, secret))),
+    available: !!secret,
+  });
+  switch (d.kind) {
+    case "next":
+      return;
+    case "redirect":
+      return NextResponse.redirect(new URL(d.location, request.url));
+    case "unauthorized":
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    case "unavailable":
+      return new Response("Authentication is not configured (AUTH_SECRET). See the server log.", { status: 503 });
+  }
 }
 
 export const config = {
-  // Skip Next internals, route handlers and files with an extension (favicon.ico, *.svg).
-  matcher: ["/((?!_next|api|.*\\..*).*)"],
+  // Everything except Next internals and the favicon, route handlers (/api/*) and Server Actions included.
+  matcher: ["/((?!_next/|__nextjs|favicon\\.ico).*)"],
 };
