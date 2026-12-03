@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { parseScope, scopeWhere, setInstances } from "@/lib/scope";
+import { RAW_TTL_SECONDS, SERVICE_RANGES as RANGES, serviceSource, type ServiceRange as Range } from "@/lib/rollups";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import AutoRefresh from "@/components/auto-refresh";
@@ -11,14 +12,6 @@ import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
 import RecentLogs from "./recent-logs";
 import Instances from "./instances";
-
-// Bucket size scales with the range so each chart has ~30-72 points.
-const RANGES = {
-  "15m": { seconds: 900, step: 30 },
-  "1h": { seconds: 3600, step: 60 },
-  "6h": { seconds: 21600, step: 300 },
-} as const;
-type Range = keyof typeof RANGES;
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
   const [{ service }, { common }] = await Promise.all([params, getDictionary()]);
@@ -116,6 +109,7 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
       <Suspense fallback={loading}>
         <Endpoints {...scoped} />
       </Suspense>
+      {RANGES[range].seconds > RAW_TTL_SECONDS && <p className="text-xs opacity-60">{dict.runtime.retentionNote}</p>}
       <Suspense fallback={loading}>
         <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
       </Suspense>
@@ -126,21 +120,23 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
   );
 }
 
-type Bucket = { t: number; n: number; errors: number; avg: number; p95: number };
+type Bucket = { t: number; secs: number; n: number; errors: number; avg: number; p95: number };
 
 async function Charts({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
   const { seconds, step } = RANGES[range];
-  const scope = scopeWhere({ instances });
-  // shortcut: the newest bucket is partial, so its TPS dips; drop it if that confuses users.
+  const src = await serviceSource(seconds);
+  const scope = scopeWhere({ instances }, src.instance);
+  // secs: seconds the bucket covers so far, so the newest (partial) bucket's rate is not diluted (2h buckets on 7d).
+  // WITH FILL rows have secs = 0 and n = 0.
   const rows = await query<Bucket>(
-    `SELECT intDiv(toUnixTimestamp(Timestamp), {step:UInt32}) * {step:UInt32} AS t,
-            count() AS n, countIf(StatusCode = 'Error') AS errors,
-            avg(Duration) / 1e6 AS avg, quantile(0.95)(Duration) / 1e6 AS p95
-     FROM otel_traces
-     WHERE ServiceName = {service:String} AND SpanKind = 'Server'${scope.sql}
+    `SELECT intDiv(toUnixTimestamp(${src.ts}), {step:UInt32}) * {step:UInt32} AS t,
+            least({step:UInt32}, greatest(1, toUnixTimestamp(now()) - t)) AS secs,
+            ${src.calls} AS n, ${src.errors} AS errors, ${src.avgMs} AS avg, ${src.p95Ms} AS p95
+     FROM ${src.table}
+     WHERE ServiceName = {service:String} AND ${src.where}${scope.sql}
        -- Same step-aligned start as WITH FILL below so the first bucket is complete.
-       AND Timestamp >= toDateTime(intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32})
+       AND ${src.ts} >= toDateTime(intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32})
      GROUP BY t
      ORDER BY t WITH FILL
        FROM intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32}
@@ -152,28 +148,31 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
   const times = rows.map((r) => r.t);
   const labels = { avg: t.avg, max: t.max };
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <LineChart
-        title={t.tpsChart}
-        times={times}
-        locale={locale}
-        labels={labels}
-        series={[
-          { name: t.tps, className: "stroke-blue-500", values: rows.map((r) => r.n / step) },
-          { name: t.errorsPerSec, className: "stroke-red-500", values: rows.map((r) => r.errors / step) },
-        ]}
-      />
-      <LineChart
-        title={t.responseChart}
-        times={times}
-        locale={locale}
-        labels={labels}
-        series={[
-          // Empty buckets have no latency: NaN makes the chart leave a gap instead of dropping to 0.
-          { name: t.avg, className: "stroke-emerald-500", values: rows.map((r) => (r.n ? r.avg : NaN)) },
-          { name: t.p95, className: "stroke-amber-500", values: rows.map((r) => (r.n ? r.p95 : NaN)) },
-        ]}
-      />
+    <div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <LineChart
+          title={t.tpsChart}
+          times={times}
+          locale={locale}
+          labels={labels}
+          series={[
+            { name: t.tps, className: "stroke-blue-500", values: rows.map((r) => r.n / (r.secs || step)) },
+            { name: t.errorsPerSec, className: "stroke-red-500", values: rows.map((r) => r.errors / (r.secs || step)) },
+          ]}
+        />
+        <LineChart
+          title={t.responseChart}
+          times={times}
+          locale={locale}
+          labels={labels}
+          series={[
+            // Empty buckets have no latency: NaN makes the chart leave a gap instead of dropping to 0.
+            { name: t.avg, className: "stroke-emerald-500", values: rows.map((r) => (r.n ? r.avg : NaN)) },
+            { name: t.p95, className: "stroke-amber-500", values: rows.map((r) => (r.n ? r.p95 : NaN)) },
+          ]}
+        />
+      </div>
+      {src.rollup && <p className="mt-1 text-xs opacity-60">{t.rollupNote}</p>}
     </div>
   );
 }
@@ -182,15 +181,16 @@ type Endpoint = { name: string; n: number; avg: number; p95: number; max: number
 
 async function Endpoints({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
-  const scope = scopeWhere({ instances });
+  const { seconds } = RANGES[range];
+  const src = await serviceSource(seconds);
+  const scope = scopeWhere({ instances }, src.instance);
   const rows = await query<Endpoint>(
-    `SELECT SpanName AS name, count() AS n, avg(Duration) / 1e6 AS avg,
-            quantile(0.95)(Duration) / 1e6 AS p95, max(Duration) / 1e6 AS max,
-            countIf(StatusCode = 'Error') / count() AS errorRate
-     FROM otel_traces
-     WHERE ServiceName = {service:String} AND SpanKind = 'Server' AND Timestamp >= now() - {seconds:UInt32}${scope.sql}
+    `SELECT SpanName AS name, ${src.calls} AS n, ${src.avgMs} AS avg, ${src.p95Ms} AS p95, ${src.maxMs} AS max,
+            ${src.errors} / n AS errorRate
+     FROM ${src.table}
+     WHERE ServiceName = {service:String} AND ${src.where} AND ${src.ts} >= now() - {seconds:UInt32}${scope.sql}
      GROUP BY name ORDER BY n DESC LIMIT 50`,
-    { service, seconds: RANGES[range].seconds, ...scope.params },
+    { service, seconds, ...scope.params },
   );
   const int = new Intl.NumberFormat(locale);
   const ms = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });

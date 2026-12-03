@@ -1,7 +1,7 @@
 // Strings for the service detail screen. Keep en and ko in the same shape.
 export const en = {
   range: "Time range",
-  ranges: { "15m": "15 min", "1h": "1 hour", "6h": "6 hours" },
+  ranges: { "15m": "15 min", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days" },
   tpsChart: "Throughput (TPS) and errors",
   tps: "TPS",
   errorsPerSec: "Errors/s",
@@ -40,11 +40,12 @@ export const en = {
   cpu: "CPU",
   lastSeen: "Last seen",
   instancesNote: "Over the selected range. No data = nothing received for {sec}s (stopped or replaced).",
+  rollupNote: "Ranges over 1 hour use per-minute rollups; p95 is approximate.",
 };
 
 export const ko: typeof en = {
   range: "조회 기간",
-  ranges: { "15m": "15분", "1h": "1시간", "6h": "6시간" },
+  ranges: { "15m": "15분", "1h": "1시간", "6h": "6시간", "24h": "24시간", "7d": "7일" },
   tpsChart: "처리량(TPS)과 에러",
   tps: "TPS",
   errorsPerSec: "초당 에러",
@@ -83,4 +84,5 @@ export const ko: typeof en = {
   cpu: "CPU",
   lastSeen: "마지막 수신",
   instancesNote: "선택한 기간 기준. 데이터 없음 = {sec}초 동안 수신 없음 (중지 또는 교체됨).",
+  rollupNote: "1시간이 넘는 기간은 1분 단위 집계로 계산하며, p95는 근사값입니다.",
 };
