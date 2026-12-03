@@ -35,7 +35,7 @@ http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en
 | 포트 | 용도 |
 |---|---|
 | 3000 | everscope (`pnpm dev -p <포트>`로 변경 가능) |
-| 4317 / 4318 | OTLP gRPC / HTTP (Collector) |
+| 4317 / 4318 | OTLP gRPC / HTTP (Collector). 다른 collector가 이미 쓰고 있으면 `.env`에 `OTLP_GRPC_PORT=14317`, `OTLP_HTTP_PORT=14318`처럼 바꿔서 실행 |
 | 8123 | ClickHouse HTTP (dev 계정 `otel` / `otel`) |
 | 8080, 8081 / 3001, 3002 | 샘플 kotlin-api-1, -2 / node-api-1, -2 |
 

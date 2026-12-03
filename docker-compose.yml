@@ -20,7 +20,10 @@ services:
     image: otel/opentelemetry-collector-contrib:0.166.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes: ["./otel/collector.yaml:/etc/otelcol/config.yaml:ro"]
-    ports: ["4317:4317", "4318:4318"]
+    # Host ports are overridable (e.g. in .env) when another local collector already owns 4317/4318.
+    ports: ["${OTLP_GRPC_PORT:-4317}:4317", "${OTLP_HTTP_PORT:-4318}:4318"]
+    # Exits if ClickHouse/DNS is briefly unreachable at start; come back instead of staying dead.
+    restart: unless-stopped
     depends_on:
       clickhouse: { condition: service_healthy }
 
