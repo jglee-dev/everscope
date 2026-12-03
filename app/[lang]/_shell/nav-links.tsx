@@ -2,25 +2,27 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { DashboardIcon, LogsIcon } from "@/components/icons";
+import { DashboardIcon, LogsIcon, TopologyIcon } from "@/components/icons";
 import { currentScope, logsHref } from "./scope-url";
 
-type T = { dashboard: string; logs: string };
+type T = { dashboard: string; topology: string; logs: string };
+type Key = "dashboard" | "topology" | "logs";
 
 /** Sidebar items with the active one highlighted; the Logs link carries the current service/instance. */
 export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
   const scope = currentScope(pathname, useSearchParams());
-  const onLogs = pathname.startsWith(`/${locale}/logs`);
+  const active: Key = pathname.startsWith(`/${locale}/logs`) ? "logs" : pathname.startsWith(`/${locale}/topology`) ? "topology" : "dashboard";
   // Service and trace pages highlight Dashboard (their parent) but are not the Dashboard page itself.
-  const exact = onLogs || pathname === `/${locale}`;
-  return <NavList locale={locale} t={t} active={onLogs ? "logs" : "dashboard"} exact={exact} logs={logsHref(locale, scope)} />;
+  const exact = active !== "dashboard" || pathname === `/${locale}`;
+  return <NavList locale={locale} t={t} active={active} exact={exact} logs={logsHref(locale, scope)} />;
 }
 
 /** Plain list; also the Suspense fallback before the URL is known (no active item, unscoped links). */
-export function NavList({ locale, t, active, exact, logs }: { locale: string; t: T; active?: "dashboard" | "logs"; exact?: boolean; logs?: string }) {
+export function NavList({ locale, t, active, exact, logs }: { locale: string; t: T; active?: Key; exact?: boolean; logs?: string }) {
   const items = [
     { key: "dashboard", href: `/${locale}`, label: t.dashboard, Icon: DashboardIcon },
+    { key: "topology", href: `/${locale}/topology`, label: t.topology, Icon: TopologyIcon },
     { key: "logs", href: logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },
   ] as const;
   return (

@@ -37,14 +37,15 @@ const loadStats = cache(() =>
     GROUP BY GROUPING SETS ((ServiceName), ())`),
 );
 
-// Per-instance stats for the current 5 min; `ago` = seconds since the instance's last span (stale -> "no data").
-const loadInstances = cache(async () =>
+// Per-instance stats for the last `seconds` (default: the dashboard's 5 min); `ago` = seconds since the instance's last span (stale -> "no data").
+// Also used by the topology page.
+export const loadInstances = cache(async (seconds: number = WINDOW) =>
   (await query<InstanceRow>(`
     SELECT ServiceName AS service, ${INSTANCE_COL} AS id, count() AS n, countIf(StatusCode = 'Error') AS e,
       quantile(0.95)(Duration) / 1e6 AS p95, dateDiff('second', max(Timestamp), now()) AS ago
     FROM otel_traces
-    WHERE Timestamp >= now() - ${WINDOW + 10} AND Timestamp < now() - 10 AND SpanKind = 'Server' AND id != ''
-    GROUP BY service, id`)
+    WHERE Timestamp >= now() - {seconds:UInt32} - 10 AND Timestamp < now() - 10 AND SpanKind = 'Server' AND id != ''
+    GROUP BY service, id`, { seconds })
   ).map((r) => ({ ...r, status: instanceStatus(r) })),
 );
 
