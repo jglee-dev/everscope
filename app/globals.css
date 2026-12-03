@@ -3,6 +3,13 @@
 /* Theme is chosen by <html data-theme>, set by an inline script before paint (see lib/theme.ts). */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* One-screen layouts (pages marked data-fit-screen): PC screens >= 1280px wide and >= 760px tall. Same query as the shell. */
+@custom-variant fit {
+  @media (min-width: 80rem) and (min-height: 760px) {
+    @slot;
+  }
+}
+
 :root {
   --background: #ffffff;
   --foreground: #171717;

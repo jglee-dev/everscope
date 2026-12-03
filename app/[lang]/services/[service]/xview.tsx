@@ -301,7 +301,8 @@ export default function XView({ service, instances = [], locale, t, height = 288
         {/* Compact (dashboard): the window label yields its row space below 90rem so the buttons don't wrap. */}
         <span className={`text-zinc-500 dark:text-zinc-400 ${canvasBoxClassName ? "sr-only min-[90rem]:not-sr-only" : ""}`}>{t.window}</span>
         <span>{summary}</span>
-        <span className="flex flex-wrap items-center gap-3 text-zinc-500 dark:text-zinc-400">
+        {/* Compact: many instances would wrap the legend past a fixed-height cell, so it scrolls instead. */}
+        <span className={`flex flex-wrap items-center gap-3 text-zinc-500 dark:text-zinc-400 ${canvasBoxClassName ? "max-h-10 overflow-y-auto" : ""}`}>
           {legend ? (
             keys.map((name) => (
               <button

@@ -150,7 +150,7 @@ export default async function RuntimeMetrics({ service, instances, locale, t }: 
 
   return (
     <section>
-      <div className="mb-3 flex flex-wrap items-baseline gap-2">
+      <div className="mb-3 flex flex-wrap items-baseline gap-2 fit:mb-1">
         <h2 className="text-lg font-semibold">{t.title}</h2>
         <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{t.runtimes[runtime]}</span>
         <span className="text-xs text-zinc-500 dark:text-zinc-400">{t.subtitle}</span>
@@ -161,7 +161,7 @@ export default async function RuntimeMetrics({ service, instances, locale, t }: 
           const lines = [...c.lines].map(([id, values]) => ({ id, values, className: stroke(id) }));
           const single = lines.length === 1 ? lastFinite(lines[0].values) : undefined;
           return (
-            <div key={c.label} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+            <div key={c.label} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800 fit:px-3 fit:py-1.5">
               <div className="text-xs text-zinc-500 dark:text-zinc-400">{c.label}</div>
               {multi ? (
                 // Current value per instance: never a sum across instances.
@@ -204,7 +204,7 @@ function Swatch({ className }: { className: string }) {
 function Sparkline({ lines }: { lines: { id: string; values: number[]; className: string }[] }) {
   const all = lines.flatMap((l) => l.values).filter(Number.isFinite);
   const n = Math.max(0, ...lines.map((l) => l.values.length));
-  if (all.length < 2 || n < 2) return <div className="mt-2 h-8" />;
+  if (all.length < 2 || n < 2) return <div className="mt-2 h-8 fit:mt-1 fit:h-6" />;
   const max = Math.max(...all);
   const min = Math.min(...all);
   const range = max - min || 1;
@@ -213,7 +213,7 @@ function Sparkline({ lines }: { lines: { id: string; values: number[]; className
       .map((v, i) => (Number.isFinite(v) ? `${Number.isFinite(vs[i - 1]) ? "L" : "M"}${(i / (n - 1)) * 100},${30 - ((v - min) / range) * 28}` : ""))
       .join("");
   return (
-    <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-2 h-8 w-full" aria-hidden>
+    <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-2 h-8 w-full fit:mt-1 fit:h-6" aria-hidden>
       {lines.map((l) => (
         <path key={l.id} d={path(l.values)} fill="none" strokeWidth={1.5} vectorEffect="non-scaling-stroke" className={l.className} />
       ))}

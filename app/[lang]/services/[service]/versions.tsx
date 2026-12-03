@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, scopeWhere, setInstances } from "@/lib/scope";
@@ -46,9 +47,15 @@ export default async function Versions({
   const pct = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const signedPct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero" });
   const signed = new Intl.NumberFormat(locale, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
-  const time = new Intl.DateTimeFormat(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  // 24h+ ranges can span days, so add the date (as recent-logs does).
+  const time = new Intl.DateTimeFormat(locale, {
+    ...(seconds >= 86400 && { month: "numeric", day: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
   const th = "px-3 py-2 font-medium text-right";
-  const td = "px-3 py-2 text-right tabular-nums";
+  const td = "px-3 py-2 text-right tabular-nums whitespace-nowrap";
   const delta = (bad: boolean) => `ml-1.5 text-xs ${bad ? "text-red-600 dark:text-red-400 font-semibold" : "opacity-60"}`;
 
   return (
@@ -64,8 +71,7 @@ export default async function Versions({
                 <tr>
                   <th className="px-3 py-2 font-medium text-left">{t.version}</th>
                   <th className="px-3 py-2 font-medium text-left">{t.instances}</th>
-                  <th className={th}>{t.firstSeen}</th>
-                  <th className={th}>{t.lastSeen}</th>
+                  <th className={th}>{t.seenPeriod}</th>
                   <th className={th}>{t.count}</th>
                   <th className={th}>{t.avgMs}</th>
                   <th className={th}>{t.p95Ms}</th>
@@ -79,9 +85,9 @@ export default async function Versions({
                   return (
                     <tr key={r.version} className="border-t border-black/10 dark:border-white/10">
                       <td className="px-3 py-2">
-                        <span className="font-mono font-medium break-all">{label}</span>
+                        <span className="font-mono font-medium break-all">{label}</span>{" "}
                         {r.regressed && (
-                          <span className="ml-2 rounded px-1.5 py-0.5 text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
+                          <span className="ml-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
                             {t.regressed}
                           </span>
                         )}
@@ -96,16 +102,23 @@ export default async function Versions({
                           <Link
                             href={`${path}?${setInstances(new URLSearchParams({ range }), ids)}`}
                             title={t.showVersionInstances.replace("{v}", label)}
-                            className="text-sky-600 hover:underline dark:text-sky-400 break-all"
+                            className="text-sky-600 hover:underline dark:text-sky-400"
                           >
-                            {ids.join(", ")}
+                            {/* Wrap between ids, never inside one. */}
+                            {ids.map((id, i) => (
+                              <Fragment key={id}>
+                                {i > 0 && ", "}
+                                <span className="whitespace-nowrap">{id}</span>
+                              </Fragment>
+                            ))}
                           </Link>
                         ) : (
                           "–"
                         )}
                       </td>
-                      <td className={td}>{time.format(r.first * 1000)}</td>
-                      <td className={td}>{time.format(r.last * 1000)}</td>
+                      <td className={td}>
+                        {time.format(r.first * 1000)} – {time.format(r.last * 1000)}
+                      </td>
                       <td className={td}>{int.format(r.n)}</td>
                       <td className={td}>{ms.format(r.avg)}</td>
                       <td className={td}>
