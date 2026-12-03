@@ -12,6 +12,7 @@ import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
 import RecentLogs from "./recent-logs";
 import Instances from "./instances";
+import Versions from "./versions";
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
   const [{ service }, { common }] = await Promise.all([params, getDictionary()]);
@@ -101,6 +102,9 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
       </div>
       <Suspense fallback={loading}>
         <Instances {...scoped} seconds={RANGES[range].seconds} />
+      </Suspense>
+      <Suspense fallback={loading}>
+        <Versions {...scoped} seconds={RANGES[range].seconds} />
       </Suspense>
       <Suspense fallback={loading}>
         <Charts {...scoped} />
