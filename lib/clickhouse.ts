@@ -20,17 +20,26 @@ export async function query<T>(sql: string, params: Record<string, Param> = {}):
   return ((await (await post(sql, params)).json()) as { data: T[] }).data;
 }
 
-/** Run a statement with no result set (DDL, INSERT ... SELECT {p:Type}); same param binding as query(). */
-export async function exec(sql: string, params: Record<string, Param> = {}): Promise<void> {
-  await (await post(sql, params)).text();
+/**
+ * Run a statement with no result set (DDL, INSERT ... SELECT {p:Type}); same param binding as query().
+ * `queryId` names the query in system.processes (ClickHouse refuses a second one with the same id while it runs);
+ * `timeoutMs` overrides the 30s client timeout (a timed-out INSERT may still finish on the server).
+ */
+export async function exec(
+  sql: string,
+  params: Record<string, Param> = {},
+  opts: { queryId?: string; timeoutMs?: number } = {},
+): Promise<void> {
+  await (await post(sql, params, opts)).text();
 }
 
-async function post(sql: string, params: Record<string, Param>): Promise<Response> {
+async function post(sql: string, params: Record<string, Param>, opts: { queryId?: string; timeoutMs?: number } = {}): Promise<Response> {
   const qs = new URLSearchParams({
     database: DATABASE,
     default_format: "JSON",
     output_format_json_quote_64bit_integers: "0",
   });
+  if (opts.queryId) qs.set("query_id", opts.queryId);
   for (const [k, v] of Object.entries(params)) qs.set(`param_${k}`, encodeParam(v));
 
   const res = await fetch(`${URL_BASE}/?${qs}`, {
@@ -39,7 +48,7 @@ async function post(sql: string, params: Record<string, Param>): Promise<Respons
     headers: { "X-ClickHouse-User": USER, "X-ClickHouse-Key": PASSWORD },
     cache: "no-store",
     // A stalled ClickHouse must fail the call, not hang it (the alert scheduler skips ticks while one is in flight).
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
   });
   if (!res.ok) throw new Error(`ClickHouse ${res.status}: ${(await res.text()).slice(0, 500)}`);
   return res;

@@ -2,6 +2,7 @@ import Link from "next/link";
 import Form from "next/form";
 import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
+import { serviceSource } from "@/lib/rollups";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
 import InstanceSelectAll from "./instance-select-all";
@@ -49,14 +50,15 @@ export default async function Instances({
 }) {
   const t = dict.service;
   const params = { service, seconds };
+  const src = await serviceSource(seconds);
   const [traces, metrics] = await Promise.all([
     query<TraceRow>(
-      `SELECT ${INSTANCE_COL} AS id, count() AS n, quantile(0.95)(Duration) / 1e6 AS p95,
-              countIf(StatusCode = 'Error') AS e, dateDiff('second', max(Timestamp), now()) AS ago,
+      `SELECT ${src.instance} AS id, ${src.calls} AS n, ${src.p95Ms} AS p95,
+              ${src.errors} AS e, greatest(0, dateDiff('second', ${src.last}, now())) AS ago,
               -- TPS over the part of the range the instance existed (a new instance is not diluted).
-              dateDiff('second', min(Timestamp), now()) AS span
-       FROM otel_traces
-       WHERE ServiceName = {service:String} AND SpanKind = 'Server' AND Timestamp >= now() - {seconds:UInt32}
+              dateDiff('second', ${src.first}, now()) AS span
+       FROM ${src.table}
+       WHERE ServiceName = {service:String} AND ${src.where} AND ${src.ts} >= now() - {seconds:UInt32}
        GROUP BY id`,
       params,
     ),
