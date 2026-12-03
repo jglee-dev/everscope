@@ -33,19 +33,19 @@ services:
     build: ./samples/kotlin-api
     environment: &kotlin-env
       OTEL_SERVICE_NAME: kotlin-api
-      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-1
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-1,service.version=1.4.0
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_METRIC_EXPORT_INTERVAL: "10000"
       ERROR_PERCENT: "0"
     ports: ["8080:8080"]
     depends_on: [otel-collector]
 
-  # Deliberately less healthy, so instance comparison has something to show.
+  # Deliberately less healthy and on a newer version (a canary), so instance and version comparison have something to show.
   kotlin-api-2:
     <<: *kotlin
     environment:
       <<: *kotlin-env
-      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-2
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-2,service.version=1.5.0
       ERROR_PERCENT: "6"
       SLOW_PERCENT: "15"
     ports: ["8081:8080"]
@@ -54,7 +54,7 @@ services:
     build: ./samples/node-api
     environment: &node-env
       OTEL_SERVICE_NAME: node-api
-      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-1
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-1,service.version=2.1.0
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_TRACES_EXPORTER: otlp
       OTEL_METRICS_EXPORTER: otlp
@@ -68,7 +68,7 @@ services:
     <<: *node
     environment:
       <<: *node-env
-      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-2
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-2,service.version=2.1.0
     ports: ["3002:3001"]
 
   # Steady traffic so dashboards have data during development (alternates node instances).

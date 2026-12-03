@@ -90,6 +90,18 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME
 
 값을 지정하지 않으면 에이전트가 재시작마다 임의의 UUID를 만들어, 이전 인스턴스는 60초 후 "데이터 없음"으로 표시됩니다.
 
+### 배포 버전 비교
+
+`service.version`을 넣으면 서비스 상세의 "버전별 비교" 표에서 버전마다 호출 수·평균·p95·에러율을 보고,
+직전에 배포된 버전 대비 변화(에러율 %p, p95 %)를 확인할 수 있습니다. 에러율 +1%p 이상, 또는 p95가 +20%이면서 +20ms 이상 늘면 "성능 저하"로 표시합니다.
+샘플은 kotlin-api-1이 1.4.0, kotlin-api-2가 1.5.0(카나리)이라 두 버전을 바로 비교해 볼 수 있습니다.
+
+```bash
+OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME,service.version=$APP_VERSION
+```
+
+롤업 테이블에는 버전 컬럼이 없어 원본 스팬(최대 72시간)으로 계산합니다. 7일 범위를 골라도 최근 72시간만 비교합니다.
+
 ## Teams 알림
 
 장애가 나면 대시보드를 보고 있지 않아도 Teams 채널로 카드가 옵니다. `TEAMS_WEBHOOK_URL`이 있을 때만 켜집니다.
