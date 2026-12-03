@@ -14,6 +14,7 @@ import * as hotspots from "./hotspots";
 import * as resources from "./resources";
 import * as logs from "./logs";
 import * as topology from "./topology";
+import * as auth from "./auth";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -35,6 +36,7 @@ export async function getDictionary() {
     resources: resources[l],
     logs: logs[l],
     topology: topology[l],
+    auth: auth[l],
   };
 }
 

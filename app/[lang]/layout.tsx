@@ -5,6 +5,7 @@ import { locales } from "@/i18n/config";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
 import LocaleSwitcher, { Picker as LocalePicker } from "./locale-switcher";
 import ThemeSwitcher from "./theme-switcher";
+import UserMenu, { UserMenuView } from "./user-menu";
 import Shell from "./_shell/shell";
 import NavLinks, { NavList } from "./_shell/nav-links";
 import ScopeSelector, { ScopeSkeleton } from "./_shell/scope-selector";
@@ -33,7 +34,7 @@ export function generateStaticParams() {
 
 export default async function RootLayout({ children }: LayoutProps<"/[lang]">) {
   const locale = await getLocale();
-  const { common } = await getDictionary();
+  const { common, auth } = await getDictionary();
   return (
     <html
       lang={locale}
@@ -64,6 +65,9 @@ export default async function RootLayout({ children }: LayoutProps<"/[lang]">) {
                 <ThemeSwitcher label={common.theme} names={common.themeNames} />
                 <Suspense fallback={<LocalePicker locale={locale} label={common.language} names={common.localeNames} />}>
                   <LocaleSwitcher locale={locale} label={common.language} names={common.localeNames} />
+                </Suspense>
+                <Suspense fallback={<UserMenuView locale={locale} t={auth} user={null} />}>
+                  <UserMenu locale={locale} t={auth} />
                 </Suspense>
               </div>
             </>

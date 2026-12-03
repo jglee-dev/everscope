@@ -115,6 +115,35 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME
 
 주의: 평가는 앱 프로세스 안에서 돌기 때문에 everscope를 여러 대(레플리카)로 띄우면 각자 알림을 보냅니다. 스케일 아웃 시에는 평가를 한 곳(cron/리더)으로 옮기세요. 미해소 알림의 반복 알림(리마인더)은 아직 없습니다.
 
+## 인증
+
+모든 화면과 API(`/api/*`)는 로그인해야 볼 수 있습니다. 사내 LDAP/SSO 연동 없이 아이디·비밀번호만 씁니다. 사용자는 ClickHouse `everscope_users` 테이블에 저장되며(비밀번호는 scrypt 해시), 테이블은 첫 로그인 때 자동으로 만들어집니다.
+
+```bash
+AUTH_SECRET=...            # 필수. 32자 이상 임의 문자열 (예: openssl rand -base64 36). 세션 쿠키 서명 키
+ADMIN_USERNAME=admin       # 선택. 사용자가 한 명도 없을 때 첫 로그인 시도에서 이 계정을 만듭니다
+ADMIN_PASSWORD=...         # 선택. 10자 이상. 첫 계정이 생긴 뒤에는 쓰이지 않으니 지워도 됩니다
+TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwarded-For의 마지막 값(프록시가 붙인 값)을 클라이언트 IP로 씁니다
+```
+
+- `AUTH_SECRET`이 없거나 32자 미만이면: 운영(`pnpm start`)에서는 보호된 모든 요청이 503이고 로그인할 수 없습니다(서버 로그에 원인 출력). 개발(`pnpm dev`)에서는 프로세스마다 임의 키를 만들어 쓰므로 서버를 재시작하면 다시 로그인해야 합니다.
+- 사용자 관리 (비밀번호는 입력이 화면에 보이지 않는 프롬프트, 또는 파이프로 stdin 첫 줄에서 읽습니다. 명령줄 인자로는 받지 않습니다)
+  ```bash
+  pnpm user:add kim          # 사용자 추가
+  pnpm user:passwd kim       # 비밀번호 변경 (비활성 사용자는 다시 활성화)
+  pnpm user:disable kim      # 비활성화
+  ```
+  아이디는 소문자 3~64자 `a-z 0-9 . _ -`, 비밀번호는 10자 이상.
+- 세션: 서명된 쿠키 `everscope_session`(HttpOnly, SameSite=Lax, HTTPS 또는 운영 모드에서 Secure). 로그인 후 12시간 고정으로 만료되며 연장되지 않습니다. 운영 모드는 Secure 쿠키라 HTTPS(또는 localhost)로 접속해야 로그인이 유지됩니다.
+- 로그인 실패 제한: 같은 IP+아이디 15분에 5회, 같은 IP 20회, 같은 아이디 100회(IP 위조 대비) 실패하면 15분 동안 막힙니다. 메시지는 늘 같아 아이디 존재 여부를 알려주지 않습니다.
+
+한계
+
+- 세션은 서버에 저장하지 않는 서명 쿠키입니다. 로그아웃은 그 브라우저의 쿠키만 지우므로, 탈취된 쿠키는 만료(최대 12시간)까지 유효합니다. 사용자 비활성화·비밀번호 변경도 다음 로그인부터 적용됩니다. 모든 세션을 즉시 끊으려면 `AUTH_SECRET`을 바꾸고 재시작하세요.
+- 실패 횟수 제한은 프로세스 메모리에 있어서 재시작하면 초기화되고, 여러 대(레플리카)로 띄우면 각자 셉니다.
+- Next.js는 앱 코드에 소켓 주소를 넘겨주지 않아서, `TRUST_PROXY` 없이 직접 노출하면 클라이언트가 X-Forwarded-For를 마음대로 보내 **IP별 제한(5회·20회)이 사실상 효과가 없습니다**. 남는 것은 아이디별 100회 제한뿐이고, 이는 누구나 특정 아이디를 15분간 잠글 수 있다는 뜻이기도 합니다. 운영에서는 리버스 프록시 뒤에 두고 `TRUST_PROXY=1`을 켜세요.
+- 역할·권한 구분은 없습니다. 로그인한 사용자는 모두 같은 화면을 봅니다.
+
 ## 집계 테이블 (롤업)
 
 원본 스팬(`otel_traces`)은 72시간만 보관합니다. 긴 기간 차트를 빠르게 그리고 더 오래 보려고, Server 스팬을 1분 단위로 미리 집계해 `everscope_span_1m`(90일 보관)에 쌓습니다.
@@ -136,8 +165,10 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME
 - `i18n/` — 다국어 (ko, en). 화면별 파일, `ko: typeof en`으로 누락 키는 타입 에러
 - `lib/clickhouse.ts` — ClickHouse HTTP 쿼리 (파라미터 바인딩)
 - `lib/alerts.ts`, `lib/alerts-run.ts`, `instrumentation.ts` — Teams 알림 (규칙·카드 / 주기 실행)
+- `proxy.ts`, `lib/auth/` — 로케일 리다이렉트(`Accept-Language`)와 로그인 검사, 세션·비밀번호·사용자 관리 ([인증](#인증))
+- `app/(auth)/[lang]/login/` — 로그인 화면 (앱 셸 없이 별도 루트 레이아웃)
+- `scripts/users.ts` — `pnpm user:*` CLI
 - `lib/rollups.ts`, `scripts/db-migrate.ts` — 1분 집계 테이블 (스키마·백필 / 원본·롤업 선택)
-- `proxy.ts` — 로케일 없는 경로를 `Accept-Language` 기준으로 리다이렉트
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
 
-환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림) 참고)
+환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림), 인증은 [인증](#인증) 참고)
