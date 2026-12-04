@@ -51,8 +51,8 @@ export default async function Histogram({ filters, locale, t }: { filters: LogFi
   const H = 100;
 
   return (
-    <section className="rounded-lg border border-black/10 p-4 dark:border-white/10">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+    <section className="shrink-0 rounded-lg border border-black/10 p-4 fit:px-3 fit:py-2 dark:border-white/10">
+      <div className="mb-2 fit:mb-1 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-medium">{t.volume}</h2>
         <ul className="flex flex-wrap gap-3 text-xs">
           {present.map((l) => (
@@ -73,7 +73,7 @@ export default async function Histogram({ filters, locale, t }: { filters: LogFi
             aria-label={label}
             viewBox={`0 0 ${buckets.size * W} ${H}`}
             preserveAspectRatio="none"
-            className="h-24 w-full border-b border-black/10 dark:border-white/10"
+            className="h-24 w-full border-b fit:h-[clamp(3rem,8vh,6rem)] border-black/10 dark:border-white/10"
           >
             {[...buckets].map(([b, counts], i) => {
               let y = H;

@@ -29,16 +29,19 @@ export default async function LogTable({ filters, locale, t }: { filters: LogFil
 
   const link = "text-sm text-sky-700 hover:underline dark:text-sky-400";
   return (
-    <section className="space-y-3">
-      <div className="rounded-lg border border-black/10 dark:border-white/10">
-        <LogHeader t={t} />
+    // On fit screens the list fills the rest of the page and scrolls inside under a sticky header; paging stays below it.
+    <section className="space-y-3 fit:flex fit:min-h-0 fit:flex-1 fit:flex-col fit:gap-2 fit:space-y-0">
+      <div className="rounded-lg border border-black/10 fit:min-h-0 fit:overflow-auto dark:border-white/10">
+        <div className="bg-background fit:sticky fit:top-0 fit:z-10">
+          <LogHeader t={t} />
+        </div>
         <ul aria-label={t.title}>
           {rows.map((log) => (
             <LogRow key={log.id} log={log} filters={filters} locale={locale} t={t} />
           ))}
         </ul>
       </div>
-      <nav className="flex justify-between">
+      <nav className="flex shrink-0 justify-between">
         {filters.before !== undefined ? (
           <Link href={`/${locale}/logs?${toSearch(filters, { before: undefined })}`} className={link}>
             {t.newest}

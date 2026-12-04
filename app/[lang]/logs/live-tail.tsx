@@ -20,6 +20,7 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
   const [failed, setFailed] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const topRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null); // scrolls inside on fit screens; never scrolled otherwise
   // The poll loop reads and writes this; `view` is its rendered copy.
   const store = useRef({ rows: [] as LogRecord[], held: [] as LogRecord[], loaded: false, unannounced: 0, announcedAt: 0 });
   const fmt = (s: string, n: number) => s.replace("{n}", new Intl.NumberFormat(locale).format(n));
@@ -37,7 +38,7 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
         const res = await fetch(`/api/logs?${search}${newest ? `&since=${newest - OVERLAP_MS}` : ""}`, { signal: c.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const incoming = fresh((await res.json()) as LogRecord[], s.rows, s.held);
-        const atTop = (topRef.current?.getBoundingClientRect().top ?? 0) >= 0;
+        const atTop = (topRef.current?.getBoundingClientRect().top ?? 0) >= 0 && (listRef.current?.scrollTop ?? 0) <= 0;
         if (s.loaded && !atTop) {
           s.held = merge(s.held, incoming);
         } else {
@@ -85,6 +86,7 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
     s.held = [];
     setView({ rows: s.rows, held: [] });
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    listRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const rows = view?.rows ?? [];
@@ -92,8 +94,8 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
   const button = "rounded border border-black/15 px-3 py-1 text-sm hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10";
 
   return (
-    <section className="space-y-3" aria-label={t.live}>
-      <div className="flex flex-wrap items-center gap-3">
+    <section className="space-y-3 fit:flex fit:min-h-0 fit:flex-1 fit:flex-col fit:gap-2 fit:space-y-0" aria-label={t.live}>
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
         <button type="button" onClick={() => setPaused((p) => !p)} aria-pressed={paused} className={button}>
           {paused ? t.resume : t.pause}
         </button>
@@ -112,7 +114,7 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
         <button
           type="button"
           onClick={showHeld}
-          className="sticky top-2 z-10 mx-auto block rounded-full bg-foreground px-4 py-1 text-sm font-medium text-background shadow hover:opacity-90"
+          className="sticky top-2 z-10 mx-auto block shrink-0 rounded-full bg-foreground px-4 py-1 text-sm font-medium text-background shadow hover:opacity-90"
         >
           {fmt(t.newLogs, held)}
         </button>
@@ -122,8 +124,10 @@ export default function LiveTail({ filters, locale, t }: { filters: LogFilters; 
           <p className="text-sm opacity-60">{t.liveWaiting}</p>
         </div>
       ) : (
-        <div className="rounded-lg border border-black/10 dark:border-white/10">
-          <LogHeader t={t} />
+        <div ref={listRef} className="rounded-lg border border-black/10 fit:min-h-0 fit:overflow-auto dark:border-white/10">
+          <div className="bg-background fit:sticky fit:top-0 fit:z-10">
+            <LogHeader t={t} />
+          </div>
           <ul aria-label={t.title}>
             {rows.map((log) => (
               <LogRow key={log.id} log={log} filters={filters} locale={locale} t={t} />
