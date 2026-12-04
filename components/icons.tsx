@@ -62,6 +62,22 @@ export const LogsIcon = (p: Props) => (
   </Svg>
 );
 
+/** Errors: a warning triangle. */
+export const ErrorsIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M10.3 3.9L2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+    <path d="M12 9v4M12 17h.01" />
+  </Svg>
+);
+
+/** Calls (SQL / external): a database cylinder. */
+export const CallsIcon = (p: Props) => (
+  <Svg {...p}>
+    <ellipse cx="12" cy="5" rx="8" ry="3" />
+    <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+  </Svg>
+);
+
 /** Service: a stack of layers. */
 export const ServiceIcon = (p: Props) => (
   <Svg {...p}>

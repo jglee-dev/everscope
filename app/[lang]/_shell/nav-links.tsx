@@ -2,28 +2,33 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { DashboardIcon, LogsIcon, TopologyIcon } from "@/components/icons";
-import { currentScope, logsHref } from "./scope-url";
+import { CallsIcon, DashboardIcon, ErrorsIcon, LogsIcon, TopologyIcon } from "@/components/icons";
+import { currentScope, scopedHref, type ScopedPage } from "./scope-url";
 
-type T = { dashboard: string; topology: string; logs: string };
-type Key = "dashboard" | "topology" | "logs";
+type T = { dashboard: string; topology: string; errors: string; calls: string; logs: string };
+type Key = "dashboard" | "topology" | ScopedPage;
+const SECTIONS = ["topology", "errors", "calls", "logs"] as const;
 
-/** Sidebar items with the active one highlighted; the Logs link carries the current service/instance. */
+/** Sidebar items with the active one highlighted; scoped pages (errors, calls, logs) carry the current service/instance. */
 export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
   const scope = currentScope(pathname, useSearchParams());
-  const active: Key = pathname.startsWith(`/${locale}/logs`) ? "logs" : pathname.startsWith(`/${locale}/topology`) ? "topology" : "dashboard";
-  // Service and trace pages highlight Dashboard (their parent) but are not the Dashboard page itself.
-  const exact = active !== "dashboard" || pathname === `/${locale}`;
-  return <NavList locale={locale} t={t} active={active} exact={exact} logs={logsHref(locale, scope)} />;
+  const section = SECTIONS.find((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
+  const active: Key = section ?? "dashboard";
+  // Service, trace and error-group pages highlight their parent section but are not that page itself.
+  const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
+  const hrefs = { errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope) };
+  return <NavList locale={locale} t={t} active={active} exact={exact} hrefs={hrefs} />;
 }
 
 /** Plain list; also the Suspense fallback before the URL is known (no active item, unscoped links). */
-export function NavList({ locale, t, active, exact, logs }: { locale: string; t: T; active?: Key; exact?: boolean; logs?: string }) {
+export function NavList({ locale, t, active, exact, hrefs }: { locale: string; t: T; active?: Key; exact?: boolean; hrefs?: Record<ScopedPage, string> }) {
   const items = [
     { key: "dashboard", href: `/${locale}`, label: t.dashboard, Icon: DashboardIcon },
     { key: "topology", href: `/${locale}/topology`, label: t.topology, Icon: TopologyIcon },
-    { key: "logs", href: logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },
+    { key: "errors", href: hrefs?.errors ?? `/${locale}/errors`, label: t.errors, Icon: ErrorsIcon },
+    { key: "calls", href: hrefs?.calls ?? `/${locale}/calls`, label: t.calls, Icon: CallsIcon },
+    { key: "logs", href: hrefs?.logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },
   ] as const;
   return (
     <ul className="grid gap-0.5 text-sm">

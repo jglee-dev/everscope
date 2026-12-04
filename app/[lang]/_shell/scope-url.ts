@@ -4,7 +4,9 @@ import { parseScope, setInstances, type Scope } from "../../../lib/scope.ts";
 type Params = { get(k: string): string | null; getAll(k: string): string[]; toString(): string };
 
 const SERVICE_PATH = /^\/[^/]+\/services\/([^/]+)/;
-const LOGS_PATH = /^\/[^/]+\/logs(\/|$)/;
+// Pages that take the scope as ?service=&instance= (the list page is the first segment; /errors/<id> is a detail page).
+const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls)(\/|$)/;
+export type ScopedPage = "logs" | "errors" | "calls";
 
 /** The scope the current page shows: service from /services/<s> or ?service, instances from repeated ?instance. */
 export function currentScope(pathname: string, sp: Params): Scope {
@@ -18,14 +20,17 @@ export function scopeHref(pathname: string, sp: Params, next: Partial<Scope>): s
   const base = `/${pathname.split("/")[1]}`;
   const instances = next.service ? (next.instances ?? []) : [];
 
-  if (LOGS_PATH.test(pathname)) {
-    const q = new URLSearchParams(sp.toString());
+  const scoped = pathname.match(SCOPED_PATH);
+  if (scoped) {
+    // A detail page (e.g. one error group) belongs to its old scope: go back to the list with only the new scope.
+    const list = `${base}/${scoped[1]}`;
+    const q = new URLSearchParams(pathname === list ? sp.toString() : "");
     q.delete("before"); // paging cursor belongs to the old result set
     if (next.service) q.set("service", next.service);
     else q.delete("service");
     setInstances(q, instances);
     const s = q.toString();
-    return `${pathname}${s ? `?${s}` : ""}`;
+    return `${list}${s ? `?${s}` : ""}`;
   }
 
   if (!next.service) return base;
@@ -37,13 +42,13 @@ export function scopeHref(pathname: string, sp: Params, next: Partial<Scope>): s
   return `${base}/services/${encodeURIComponent(next.service)}${s ? `?${s}` : ""}`;
 }
 
-/** Logs link carrying the current scope (the sidebar uses this). */
-export function logsHref(locale: string, scope: Scope): string {
+/** Sidebar link to a scoped page (logs, errors, calls) carrying the current service and instances. */
+export function scopedHref(locale: string, page: ScopedPage, scope: Scope): string {
   const q = new URLSearchParams();
   if (scope.service) {
     q.set("service", scope.service);
     setInstances(q, scope.instances);
   }
   const s = q.toString();
-  return `/${locale}/logs${s ? `?${s}` : ""}`;
+  return `/${locale}/${page}${s ? `?${s}` : ""}`;
 }
