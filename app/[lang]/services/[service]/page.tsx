@@ -12,6 +12,7 @@ import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
 import RecentLogs from "./recent-logs";
 import Instances from "./instances";
+import Versions from "./versions";
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
   const [{ service }, { common }] = await Promise.all([params, getDictionary()]);
@@ -22,7 +23,16 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
   const locale = await getLocale();
   const dict = await getDictionary();
   return (
-    <div className="flex flex-col gap-6">
+    // PC screens (the `fit` variant, >= 1280x760) get a one-screen grid with no page scroll; panels scroll inside:
+    //   header (name, instances, range)
+    //   charts (TPS, response)           | X-View
+    //   instances over versions          | endpoints over recent logs
+    //   runtime metrics
+    // Smaller screens stack the same sections in DOM order and scroll as a normal page.
+    <div
+      data-fit-screen
+      className="grid gap-6 fit:h-full fit:grid-cols-12 fit:grid-rows-[auto_clamp(11rem,27vh,20rem)_minmax(0,1fr)_auto] fit:gap-3"
+    >
       <Suspense fallback={<p className="text-sm opacity-60">{dict.common.loading}</p>}>
         {Promise.all([params, searchParams]).then(([p, sp]) => {
           const range = typeof sp.range === "string" && sp.range in RANGES ? (sp.range as Range) : "15m";
@@ -54,11 +64,11 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
   return (
     <>
       <AutoRefresh seconds={10} />
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight break-all">{service}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-4 fit:col-span-12 fit:row-start-1 fit:gap-x-6 fit:gap-y-1">
+        <div className="flex min-w-0 flex-col gap-1 fit:flex-row fit:flex-wrap fit:items-center fit:gap-x-4">
+          <h1 className="text-2xl font-semibold tracking-tight break-all fit:text-xl">{service}</h1>
           {instances.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs fit:max-h-14 fit:overflow-y-auto">
               <span className="opacity-70">
                 {instances.length > 1 ? t.instanceGroup.replace("{n}", String(instances.length)) : t.instance}:
               </span>
@@ -86,6 +96,8 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
             </div>
           )}
         </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {RANGES[range].seconds > RAW_TTL_SECONDS && <p className="text-xs opacity-60">{dict.runtime.retentionNote}</p>}
         <nav aria-label={t.range} className="flex rounded-md border border-black/10 dark:border-white/10 text-sm">
           {(Object.keys(RANGES) as Range[]).map((r) => (
             <Link
@@ -98,24 +110,53 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
             </Link>
           ))}
         </nav>
+        </div>
       </div>
-      <Suspense fallback={loading}>
-        <Instances {...scoped} seconds={RANGES[range].seconds} />
-      </Suspense>
-      <Suspense fallback={loading}>
-        <Charts {...scoped} />
-      </Suspense>
-      <XView service={service} instances={instances} locale={locale} t={dict.xview} />
-      <Suspense fallback={loading}>
-        <Endpoints {...scoped} />
-      </Suspense>
-      {RANGES[range].seconds > RAW_TTL_SECONDS && <p className="text-xs opacity-60">{dict.runtime.retentionNote}</p>}
-      <Suspense fallback={loading}>
-        <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
-      </Suspense>
-      <Suspense fallback={loading}>
-        <RuntimeMetrics service={service} instances={instances} locale={locale} t={dict.runtime} />
-      </Suspense>
+      {/* DOM order matches the fit layout (row by row) so focus and reading order follow what is on screen. */}
+      <div className="flex min-w-0 flex-col fit:col-span-8 fit:col-start-1 fit:row-start-2 fit:min-h-0">
+        <Suspense fallback={loading}>
+          <Charts {...scoped} />
+        </Suspense>
+      </div>
+      <XView
+        service={service}
+        instances={instances}
+        locale={locale}
+        t={dict.xview}
+        className="flex min-h-0 min-w-0 flex-col rounded-lg border border-zinc-200 p-4 dark:border-zinc-800 fit:col-span-4 fit:col-start-9 fit:row-start-2 fit:px-3 fit:py-2"
+        canvasBoxClassName="h-72 fit:h-auto fit:min-h-24 fit:flex-1"
+      />
+      <div className="flex flex-col gap-6 fit:col-span-7 fit:col-start-1 fit:row-start-3 fit:min-h-0 fit:gap-3">
+        {/* The first panel of each column keeps its natural height (up to 60%); the second scrolls in what is left. */}
+        <Panel className={FIRST}>
+          <Suspense fallback={loading}>
+            <Instances {...scoped} seconds={RANGES[range].seconds} />
+          </Suspense>
+        </Panel>
+        <Panel>
+          <Suspense fallback={loading}>
+            <Versions {...scoped} seconds={RANGES[range].seconds} />
+          </Suspense>
+        </Panel>
+      </div>
+      <div className="flex min-w-0 flex-col gap-6 fit:col-span-5 fit:col-start-8 fit:row-start-3 fit:min-h-0 fit:gap-3">
+        <Panel className={FIRST} label={t.endpoints}>
+          <Suspense fallback={loading}>
+            <Endpoints {...scoped} />
+          </Suspense>
+        </Panel>
+        <Panel>
+          <Suspense fallback={loading}>
+            <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
+          </Suspense>
+        </Panel>
+      </div>
+      {/* Capped: with many instances each card lists one line per instance and would squeeze row 3 to nothing. */}
+      <Panel className="fit:col-span-12 fit:row-start-4 fit:max-h-[24vh]">
+        <Suspense fallback={loading}>
+          <RuntimeMetrics service={service} instances={instances} locale={locale} t={dict.runtime} />
+        </Suspense>
+      </Panel>
     </>
   );
 }
@@ -148,13 +189,15 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
   const times = rows.map((r) => r.t);
   const labels = { avg: t.avg, max: t.max };
   return (
-    <div>
-      <div className="grid gap-4 lg:grid-cols-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="grid gap-4 lg:grid-cols-2 fit:min-h-0 fit:flex-1 fit:gap-3">
         <LineChart
           title={t.tpsChart}
           times={times}
           locale={locale}
           labels={labels}
+          fill
+          className={CHART}
           series={[
             { name: t.tps, className: "stroke-blue-500", values: rows.map((r) => r.n / (r.secs || step)) },
             { name: t.errorsPerSec, className: "stroke-red-500", values: rows.map((r) => r.errors / (r.secs || step)) },
@@ -165,6 +208,8 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
           times={times}
           locale={locale}
           labels={labels}
+          fill
+          className={CHART}
           series={[
             // Empty buckets have no latency: NaN makes the chart leave a gap instead of dropping to 0.
             { name: t.avg, className: "stroke-emerald-500", values: rows.map((r) => (r.n ? r.avg : NaN)) },
@@ -173,6 +218,26 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
         />
       </div>
       {src.rollup && <p className="mt-1 text-xs opacity-60">{t.rollupNote}</p>}
+    </div>
+  );
+}
+
+// Fixed height on small screens; on fit screens the chart stretches to the grid row.
+const CHART = "h-64 rounded-lg border border-black/10 p-4 dark:border-white/10 fit:h-auto fit:min-h-0 fit:px-3 fit:py-2";
+
+// No cap when the second panel rendered nothing (e.g. no Server spans for versions).
+const FIRST = "fit:max-h-[60%] fit:shrink-0 fit:has-[+:empty]:max-h-none";
+
+// On fit screens a panel shrinks to its share of the column and scrolls inside, with tighter headings and table cells.
+// Empty when its section renders nothing (e.g. versions with no traffic), so no stray border.
+// `label`: for a panel with nothing focusable inside, so keyboard users can still scroll it (Safari does not make scrollers focusable).
+function Panel({ className = "", label, children }: { className?: string; label?: string; children: React.ReactNode }) {
+  return (
+    <div
+      {...(label && { tabIndex: 0, role: "region", "aria-label": label })}
+      className={`min-w-0 empty:hidden fit:min-h-0 fit:overflow-auto fit:rounded-lg fit:border fit:border-black/10 fit:px-3 fit:py-2 dark:fit:border-white/10 fit:[&_h2]:text-base fit:[&_table]:text-xs fit:[&_td]:px-2 fit:[&_td]:py-1 fit:[&_th]:px-2 fit:[&_th]:py-1 ${className}`}
+    >
+      {children}
     </div>
   );
 }
@@ -219,7 +284,7 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.name} className="border-t border-black/10 dark:border-white/10">
-                  <td className="px-3 py-2 font-mono break-all">{r.name}</td>
+                  <td className="min-w-36 px-3 py-2 font-mono wrap-anywhere">{r.name}</td>
                   <td className={td}>{int.format(r.n)}</td>
                   <td className={td}>{ms.format(r.avg)}</td>
                   <td className={td}>{ms.format(r.p95)}</td>
@@ -227,7 +292,7 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
                   <td className={`${td} ${r.errorRate > 0.05 ? "text-red-600 dark:text-red-400 font-semibold" : ""}`}>
                     {pct.format(r.errorRate)}
                     {r.errorRate > 0.05 && (
-                      <span className="ml-2 rounded px-1.5 py-0.5 text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
+                      <span className="ml-2 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
                         {t.highErrors}
                       </span>
                     )}

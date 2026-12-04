@@ -41,6 +41,15 @@ export const en = {
   lastSeen: "Last seen",
   instancesNote: "Over the selected range. No data = nothing received for {sec}s (stopped or replaced).",
   rollupNote: "Ranges over 1 hour use per-minute rollups; p95 is approximate.",
+  versions: "Versions (deploy comparison)",
+  version: "Version",
+  seenPeriod: "Seen",
+  vsPrevious: "vs previous",
+  regressed: "Regression",
+  noVersion: "(no version)",
+  versionsNote: "Compared with the version deployed before it, over the selected range (raw spans, up to 72h). Regression = error rate +{pp}pp, or p95 +{pct}% and +{ms}ms.",
+  versionsMissing: "No service.version on this service's spans. Set it with OTEL_RESOURCE_ATTRIBUTES=service.version=<version> to compare deploys.",
+  showVersionInstances: "Show instances running {v}",
 };
 
 export const ko: typeof en = {
@@ -85,4 +94,13 @@ export const ko: typeof en = {
   lastSeen: "마지막 수신",
   instancesNote: "선택한 기간 기준. 데이터 없음 = {sec}초 동안 수신 없음 (중지 또는 교체됨).",
   rollupNote: "1시간이 넘는 기간은 1분 단위 집계로 계산하며, p95는 근사값입니다.",
+  versions: "버전별 비교 (배포 전후)",
+  version: "버전",
+  seenPeriod: "수신 구간",
+  vsPrevious: "직전 버전 대비",
+  regressed: "성능 저하",
+  noVersion: "(버전 없음)",
+  versionsNote: "선택한 기간(원본 스팬, 최대 72시간) 기준으로 직전에 배포된 버전과 비교합니다. 성능 저하 = 에러율 +{pp}%p, 또는 p95 +{pct}% 이면서 +{ms}ms 이상.",
+  versionsMissing: "이 서비스의 스팬에 service.version이 없습니다. 배포 비교를 하려면 OTEL_RESOURCE_ATTRIBUTES=service.version=<버전>을 설정하세요.",
+  showVersionInstances: "{v} 실행 중인 인스턴스만 보기",
 };

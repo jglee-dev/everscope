@@ -27,6 +27,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except Next internals and the favicon, route handlers (/api/*) and Server Actions included.
-  matcher: ["/((?!_next/|__nextjs|favicon\\.ico).*)"],
+  // Everything except Next internals and the app icons (app/favicon.ico, icon.svg, apple-icon.png: public, and the
+  // login page needs them before sign-in); route handlers (/api/*) and Server Actions included.
+  matcher: ["/((?!_next/|__nextjs|favicon\\.ico$|icon\\.svg$|apple-icon\\.png$).*)"],
 };
