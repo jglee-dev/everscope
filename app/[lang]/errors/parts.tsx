@@ -1,0 +1,82 @@
+import Link from "next/link";
+import { errorSearch, ranges, sparkPoints, type ErrorParams } from "@/lib/errors";
+import { serviceColor } from "@/lib/service-color";
+import type { Dictionary } from "@/i18n/dictionary";
+
+type T = Dictionary["errors"];
+
+/** Range buttons; `base` is the page path, the rest of the view (scope, search, sort) is kept. */
+export function RangeNav({ base, p, t }: { base: string; p: ErrorParams; t: T }) {
+  return (
+    <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
+      {ranges.map((r) => (
+        <Link
+          key={r}
+          href={`${base}${errorSearch(p, { range: r })}`}
+          aria-current={r === p.range ? "page" : undefined}
+          className={`px-3 py-1 ${r === p.range ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
+        >
+          {t.ranges[r]}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** Current service / instance scope as removable chips. */
+export function ScopeChips({ base, p, t }: { base: string; p: ErrorParams; t: T }) {
+  if (!p.service) return null;
+  const chip = "flex items-center gap-1 rounded-full border py-0.5 pl-2.5 pr-1";
+  const x = "rounded-full px-1.5 leading-5 opacity-70 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/15";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="opacity-70">{t.scope}:</span>
+      <span className={`${chip} border-black/15 dark:border-white/20`}>
+        <ServiceDot name={p.service} />
+        <span className="font-medium break-all">{p.service}</span>
+        <Link href={`${base}${errorSearch(p, { service: undefined, instances: [] })}`} aria-label={t.clearScope} title={t.clearScope} className={x}>
+          ✕
+        </Link>
+      </span>
+      {p.instances.map((id) => (
+        <span key={id} className={`${chip} border-sky-300 bg-sky-50 dark:border-sky-700 dark:bg-sky-950/40`}>
+          <span className="font-mono font-medium break-all">{id}</span>
+          <Link
+            href={`${base}${errorSearch(p, { instances: p.instances.filter((i) => i !== id) })}`}
+            aria-label={t.removeInstance.replace("{id}", id)}
+            title={t.removeInstance.replace("{id}", id)}
+            className={x}
+          >
+            ✕
+          </Link>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function ServiceDot({ name }: { name: string }) {
+  return (
+    <svg width="8" height="8" aria-hidden="true" className="shrink-0">
+      {/* A thick stroke draws the dot, so it reuses the palette's literal stroke classes (Tailwind sees only literals). */}
+      <circle cx="4" cy="4" r="2" fill="none" strokeWidth="4" className={serviceColor(name).stroke} />
+    </svg>
+  );
+}
+
+export function NewBadge({ t }: { t: T }) {
+  return (
+    <span title={t.newHint} className="rounded px-1.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+      {t.isNew}
+    </span>
+  );
+}
+
+/** Decorative trend line; the numbers are in the row. */
+export function Sparkline({ counts }: { counts: number[] }) {
+  return (
+    <svg width="96" height="20" viewBox="0 0 96 20" aria-hidden="true" className="overflow-visible">
+      <polyline points={sparkPoints(counts, 96, 20)} fill="none" strokeWidth="1.25" strokeLinejoin="round" className="stroke-red-500 dark:stroke-red-400" />
+    </svg>
+  );
+}
