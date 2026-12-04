@@ -159,6 +159,9 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
         locale={locale}
         labels={{ avg: t.avg, max: t.max }}
         legend={false}
+        // Fixed height: the default chart scales with width and grows to ~400px on wide screens.
+        fill
+        className="h-40 rounded-lg border border-black/10 px-3 py-2 dark:border-white/10"
         series={[{ name: t.occurrences, className: "stroke-red-500 dark:stroke-red-400", values: denseBuckets(head.buckets[0], head.buckets[1]) }]}
       />
 
