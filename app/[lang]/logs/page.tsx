@@ -23,8 +23,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const t = dict.logs;
   const loading = <p className="text-sm opacity-60">{dict.common.loading}</p>;
   return (
-    <div className="flex flex-col gap-4">
-      <Suspense fallback={<h1 className="text-xl font-semibold">{t.title}</h1>}>
+    // PC screens (the `fit` variant): one screen with no page scroll. Title, filters and a short histogram keep their
+    // natural height; the log list takes the rest and scrolls inside (see LogTable / LiveTail).
+    <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
+      <Suspense fallback={<h1 className="text-xl font-semibold fit:text-lg">{t.title}</h1>}>
         {searchParams.then((sp) => {
           const filters = parseFilters(sp);
           const live = sp.live === "1";
@@ -33,7 +35,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           return (
             <>
               <div className="flex items-center justify-between gap-3">
-                <h1 className="text-xl font-semibold">{t.title}</h1>
+                <h1 className="text-xl font-semibold fit:text-lg">{t.title}</h1>
                 {/* ?live=1 keeps the live view shareable; it always tails from now, so the page cursor is dropped. */}
                 <Link
                   href={`/${locale}/logs?${toSearch(filters, { before: undefined })}${live ? "" : "&live=1"}`}
@@ -45,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
               <Suspense fallback={loading}>
                 <FilterBar key={key} filters={filters} live={live} locale={locale} t={t} />
               </Suspense>
-              <Suspense key={`h${key}`} fallback={<div className="h-40 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
+              <Suspense key={`h${key}`} fallback={<div className="h-40 shrink-0 animate-pulse rounded-lg bg-black/5 fit:h-[clamp(6rem,13vh,9rem)] dark:bg-white/10" />}>
                 <Histogram filters={filters} locale={locale} t={t} />
               </Suspense>
               {live ? (
@@ -93,7 +95,7 @@ async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; li
   instances.unshift(...missing.map((id) => ({ id, stale: 1 })));
 
   return (
-    <form action={`/${locale}/logs`} method="get" aria-label={t.filters} className="flex flex-wrap items-end gap-3">
+    <form action={`/${locale}/logs`} method="get" aria-label={t.filters} className="flex flex-wrap items-end gap-3 fit:shrink-0 fit:gap-x-3 fit:gap-y-2">
       {live && <input type="hidden" name="live" value="1" />}
       <ScopeFields
         services={names}

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import AutoRefresh from "@/components/auto-refresh";
+import FitPanel from "@/components/fit-panel";
 import LineChart from "@/app/[lang]/services/[service]/_charts/line-chart";
 import { query } from "@/lib/clickhouse";
 import { scopeWhere } from "@/lib/scope";
@@ -23,7 +24,13 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [locale, dict] = await Promise.all([getLocale(), getDictionary()]);
   const t = dict.errors;
   return (
-    <div className="flex flex-col gap-4">
+    // PC screens (the `fit` variant, >= 1280x760) get a one-screen layout with no page scroll; panels scroll inside:
+    //   back link, scope, range
+    //   type, message, location            | stats
+    //   occurrences chart                  | by instance / version / span
+    //   stack trace                        | recent occurrences
+    // Smaller screens stack the same sections in DOM order and scroll as a normal page.
+    <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
       <AutoRefresh seconds={30} />
       <Suspense fallback={<p className="text-sm opacity-60">{dict.common.loading}</p>}>
         {Promise.all([params, searchParams]).then(([{ id }, sp]) => {
@@ -33,7 +40,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           return (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-1">
+                {/* Capped: many scoped instances would otherwise push the panels off screen. */}
+                <div className="flex min-w-0 flex-col gap-1 fit:max-h-14 fit:flex-row fit:flex-wrap fit:items-center fit:gap-x-4 fit:overflow-y-auto">
                   <Link href={`/${locale}/errors${errorSearch(p)}`} className="text-sm text-sky-700 hover:underline dark:text-sky-400">
                     {t.back}
                   </Link>
@@ -130,15 +138,18 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
   );
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex min-w-0 flex-col gap-2">
+    <div className="grid grid-cols-1 gap-6 fit:min-h-0 fit:flex-1 fit:grid-cols-12 fit:grid-rows-[auto_clamp(11rem,30vh,20rem)_minmax(0,1fr)] fit:gap-3">
+      {/* On fit screens the stats sit to the right of the title; long messages and locations are clipped (full text in title). */}
+      <header className="flex min-w-0 flex-col gap-2 fit:col-span-12 fit:grid fit:grid-cols-[minmax(0,1fr)_auto] fit:gap-x-6 fit:gap-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="break-all text-xl font-semibold">{head.type}</h1>
+          <h1 className="break-all text-xl font-semibold fit:text-lg">{head.type}</h1>
           {isNew && <NewBadge t={t} />}
         </div>
-        {head.message && head.message !== head.type && <p className="break-words">{head.message}</p>}
-        <p className="break-all font-mono text-xs opacity-60">{head.location || t.noStack}</p>
-        <dl className="mt-1 flex flex-wrap gap-x-8 gap-y-2 text-sm">
+        {head.message && head.message !== head.type && (
+          <p className="break-words fit:col-start-1 fit:line-clamp-2 fit:text-sm" title={head.message}>{head.message}</p>
+        )}
+        <p className="break-all font-mono text-xs opacity-60 fit:col-start-1 fit:truncate" title={head.location || undefined}>{head.location || t.noStack}</p>
+        <dl className="mt-1 flex flex-wrap gap-x-8 gap-y-2 text-sm fit:col-start-2 fit:row-span-3 fit:row-start-1 fit:mt-0 fit:gap-x-6 fit:self-center">
           {stat(
             t.service,
             <Link href={svcHref()} className="flex items-center gap-1.5 text-sky-700 hover:underline dark:text-sky-400">
@@ -159,10 +170,13 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
         locale={locale}
         labels={{ avg: t.avg, max: t.max }}
         legend={false}
+        // Fixed height on small screens (the default chart scales with width to ~400px); on fit screens it stretches to row 2.
+        fill
+        className="h-40 rounded-lg border border-black/10 px-3 py-2 dark:border-white/10 fit:col-span-7 fit:h-auto fit:min-h-0"
         series={[{ name: t.occurrences, className: "stroke-red-500 dark:stroke-red-400", values: denseBuckets(head.buckets[0], head.buckets[1]) }]}
       />
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <FitPanel className="grid gap-4 lg:grid-cols-3 fit:col-span-5 fit:flex fit:flex-col fit:gap-3">
         <Small
           title={t.byInstance}
           cols={[t.instance, t.occurrences, t.lastSeen]}
@@ -187,12 +201,14 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
             int.format(r.n),
           ])}
         />
-      </div>
+      </FitPanel>
 
+      {/* Nothing focusable inside, hence the label; on fit screens the panel scrolls instead of the <pre>. */}
+      <FitPanel className="fit:col-span-5" label={t.stackTrace}>
       <section className="flex flex-col gap-2">
         <h2 className="font-medium">{t.stackTrace}</h2>
         {sample?.stack ? (
-          <pre className="max-h-96 overflow-auto rounded-lg border border-black/10 bg-black/[.03] p-3 text-xs leading-relaxed dark:border-white/10 dark:bg-white/[.04]">
+          <pre className="max-h-96 overflow-auto rounded-lg border border-black/10 bg-black/[.03] p-3 text-xs leading-relaxed dark:border-white/10 dark:bg-white/[.04] fit:max-h-none fit:overflow-visible fit:border-0 fit:bg-transparent fit:p-0 dark:fit:bg-transparent">
             {sample.stack}
           </pre>
         ) : (
@@ -213,10 +229,13 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
           </div>
         )}
       </section>
+      </FitPanel>
 
+      <FitPanel className="fit:col-span-7">
       <section className="flex flex-col gap-2">
         <h2 className="font-medium">{t.recent}</h2>
-        <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
+        {/* Fit: the panel scrolls both ways, so the sideways scrollbar is not hidden below 50 rows. */}
+        <div className="overflow-x-auto rounded-lg fit:w-max fit:min-w-full fit:overflow-visible border border-black/10 dark:border-white/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 dark:bg-white/5">
               <tr className="text-left">
@@ -243,6 +262,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
           </table>
         </div>
       </section>
+      </FitPanel>
     </div>
   );
 }

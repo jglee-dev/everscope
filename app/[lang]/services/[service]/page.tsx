@@ -7,6 +7,7 @@ import { RAW_TTL_SECONDS, SERVICE_RANGES as RANGES, serviceSource, type ServiceR
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import AutoRefresh from "@/components/auto-refresh";
+import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
 import LineChart from "./_charts/line-chart";
 import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
@@ -128,35 +129,35 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
       />
       <div className="flex flex-col gap-6 fit:col-span-7 fit:col-start-1 fit:row-start-3 fit:min-h-0 fit:gap-3">
         {/* The first panel of each column keeps its natural height (up to 60%); the second scrolls in what is left. */}
-        <Panel className={FIRST}>
+        <FitPanel className={FIT_FIRST}>
           <Suspense fallback={loading}>
             <Instances {...scoped} seconds={RANGES[range].seconds} />
           </Suspense>
-        </Panel>
-        <Panel>
+        </FitPanel>
+        <FitPanel>
           <Suspense fallback={loading}>
             <Versions {...scoped} seconds={RANGES[range].seconds} />
           </Suspense>
-        </Panel>
+        </FitPanel>
       </div>
       <div className="flex min-w-0 flex-col gap-6 fit:col-span-5 fit:col-start-8 fit:row-start-3 fit:min-h-0 fit:gap-3">
-        <Panel className={FIRST} label={t.endpoints}>
+        <FitPanel className={FIT_FIRST} label={t.endpoints}>
           <Suspense fallback={loading}>
             <Endpoints {...scoped} />
           </Suspense>
-        </Panel>
-        <Panel>
+        </FitPanel>
+        <FitPanel>
           <Suspense fallback={loading}>
             <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
           </Suspense>
-        </Panel>
+        </FitPanel>
       </div>
       {/* Capped: with many instances each card lists one line per instance and would squeeze row 3 to nothing. */}
-      <Panel className="fit:col-span-12 fit:row-start-4 fit:max-h-[24vh]">
+      <FitPanel className="fit:col-span-12 fit:row-start-4 fit:max-h-[24vh]">
         <Suspense fallback={loading}>
           <RuntimeMetrics service={service} instances={instances} locale={locale} t={dict.runtime} />
         </Suspense>
-      </Panel>
+      </FitPanel>
     </>
   );
 }
@@ -224,23 +225,6 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
 
 // Fixed height on small screens; on fit screens the chart stretches to the grid row.
 const CHART = "h-64 rounded-lg border border-black/10 p-4 dark:border-white/10 fit:h-auto fit:min-h-0 fit:px-3 fit:py-2";
-
-// No cap when the second panel rendered nothing (e.g. no Server spans for versions).
-const FIRST = "fit:max-h-[60%] fit:shrink-0 fit:has-[+:empty]:max-h-none";
-
-// On fit screens a panel shrinks to its share of the column and scrolls inside, with tighter headings and table cells.
-// Empty when its section renders nothing (e.g. versions with no traffic), so no stray border.
-// `label`: for a panel with nothing focusable inside, so keyboard users can still scroll it (Safari does not make scrollers focusable).
-function Panel({ className = "", label, children }: { className?: string; label?: string; children: React.ReactNode }) {
-  return (
-    <div
-      {...(label && { tabIndex: 0, role: "region", "aria-label": label })}
-      className={`min-w-0 empty:hidden fit:min-h-0 fit:overflow-auto fit:rounded-lg fit:border fit:border-black/10 fit:px-3 fit:py-2 dark:fit:border-white/10 fit:[&_h2]:text-base fit:[&_table]:text-xs fit:[&_td]:px-2 fit:[&_td]:py-1 fit:[&_th]:px-2 fit:[&_th]:py-1 ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
 
 type Endpoint = { name: string; n: number; avg: number; p95: number; max: number; errorRate: number };
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import AutoRefresh from "@/components/auto-refresh";
+import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
 import { callSearch, callSource, detailSql, formatMs, groupSql, oneGroup, parseCallParams, type CallParams } from "@/lib/calls";
 import type { Locale } from "@/i18n/config";
@@ -18,15 +19,22 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
   const [locale, dict] = await Promise.all([getLocale(), getDictionary()]);
   const t = dict.calls;
   return (
-    <div className="flex flex-col gap-4">
+    // PC screens (the `fit` variant, >= 1280x760) get a one-screen grid with no page scroll; panels scroll inside:
+    //   title, range | scope | statement + stats | charts (calls, p95)
+    //   by instance over callers | slowest samples
+    // Smaller screens stack the same sections in DOM order and scroll as a normal page.
+    <div
+      data-fit-screen
+      className="grid grid-cols-1 gap-4 fit:h-full fit:grid-cols-12 fit:grid-rows-[auto_auto_auto_clamp(9rem,22vh,16rem)_minmax(0,1fr)] fit:gap-3"
+    >
       <AutoRefresh seconds={30} />
-      <Suspense fallback={<h1 className="text-xl font-semibold">{t.detailTitle}</h1>}>
+      <Suspense fallback={<h1 className="text-xl font-semibold fit:col-span-12">{t.detailTitle}</h1>}>
         {Promise.all([params, searchParams]).then(([{ id }, sp]) => {
           const p = parseCallParams(sp);
           const base = `/${locale}/calls/${id}`;
           return (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 fit:col-span-12 fit:row-start-1">
                 <div className="flex flex-wrap items-baseline gap-x-3">
                   <h1 className="text-xl font-semibold">{t.detailTitle}</h1>
                   <Link href={`/${locale}/calls${callSearch(p)}`} className="text-sm text-sky-600 hover:underline dark:text-sky-400">
@@ -35,8 +43,10 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
                 </div>
                 <RangeNav p={p} base={base} t={t} />
               </div>
-              <ScopeLine p={p} base={base} t={t} />
-              <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
+              <div className="fit:col-span-12 fit:row-start-2">
+                <ScopeLine p={p} base={base} t={t} />
+              </div>
+              <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 fit:col-span-12 fit:row-start-3 dark:bg-white/10" />}>
                 <Detail id={id} p={p} locale={locale} t={t} />
               </Suspense>
             </>
@@ -69,7 +79,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
     query<Caller>(q.callers, bind),
     query<Sample>(q.samples, bind),
   ]);
-  if (!head) return <p className="py-8 text-center text-sm opacity-60">{t.notFound}</p>;
+  if (!head) return <p className="py-8 text-center text-sm opacity-60 fit:col-span-12 fit:row-start-3">{t.notFound}</p>;
 
   const int = new Intl.NumberFormat(locale);
   const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
@@ -82,12 +92,14 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
   );
   const times = chart.map((r) => r.t);
   const labels = { avg: t.avg, max: t.max };
-  const CHART = "h-56 rounded-lg border border-black/10 p-4 dark:border-white/10";
+  // Fixed height on small screens; on fit screens the chart stretches to its grid row.
+  const CHART = "h-56 rounded-lg border border-black/10 p-4 dark:border-white/10 fit:h-auto fit:min-h-0 fit:px-3 fit:py-2";
 
   return (
     <>
-      <section className="flex flex-col gap-2 rounded-lg border border-black/10 p-4 dark:border-white/10">
-        <pre className="max-h-48 overflow-auto font-mono text-sm whitespace-pre-wrap wrap-anywhere">
+      <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-black/10 p-4 dark:border-white/10 fit:col-span-12 fit:row-start-3 fit:gap-1 fit:px-3 fit:py-2">
+        {/* A long SQL statement scrolls inside (focusable so keyboard users can scroll it); capped lower on fit screens. */}
+        <pre tabIndex={0} className="max-h-48 overflow-auto font-mono text-sm whitespace-pre-wrap wrap-anywhere fit:max-h-20 fit:text-xs">
           {p.kind === "sql" ? head.label : <><b>{head.method}</b> {head.host}{head.path}</>}
         </pre>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -115,7 +127,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
         </dl>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 fit:col-span-12 fit:row-start-4 fit:min-h-0 fit:gap-3">
         <LineChart title={t.chartCalls} times={times} locale={locale} labels={labels} fill className={CHART}
           series={[{ name: t.calls, className: "stroke-blue-500", values: chart.map((r) => r.n) }]} />
         <LineChart title={t.chartP95} times={times} locale={locale} labels={labels} fill className={CHART}
@@ -123,7 +135,8 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
           series={[{ name: t.cols.p95, className: "stroke-amber-500", values: chart.map((r) => (r.n ? r.p95 : NaN)) }]} />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="flex min-w-0 flex-col gap-4 fit:col-span-6 fit:row-start-5 fit:min-h-0 fit:gap-3">
+        <FitPanel className={FIT_FIRST}>
         <section>
           <h2 className="mb-2 text-lg font-semibold">{t.byInstance}</h2>
           <div className={tableBox}>
@@ -162,7 +175,9 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
             </table>
           </div>
         </section>
+        </FitPanel>
 
+        <FitPanel label={t.callers}>
         <section>
           <h2 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-lg font-semibold">
             {t.callers}
@@ -202,8 +217,10 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
             </table>
           </div>
         </section>
+        </FitPanel>
       </div>
 
+      <FitPanel className="fit:col-span-6 fit:row-start-5">
       <section>
         <h2 className="mb-2 text-lg font-semibold">{t.slowest}</h2>
         <div className={tableBox}>
@@ -224,7 +241,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
                   <td className="px-3 py-2 tabular-nums whitespace-nowrap">{when.format(r.time)}</td>
                   <td className={`${td} font-medium`}>{ms(r.ms)}</td>
                   <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{r.instance}</td>
-                  <td className="min-w-72 max-w-2xl px-3 py-2 font-mono text-xs wrap-anywhere">{r.raw}</td>
+                  <td className="min-w-72 max-w-2xl px-3 fit:min-w-48 py-2 font-mono text-xs wrap-anywhere">{r.raw}</td>
                   <td className={`${td} ${r.status === "Error" || r.code >= 500 ? errText : ""}`}>
                     {r.code ? `${r.code} · ` : ""}{r.status}
                   </td>
@@ -239,6 +256,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
           </table>
         </div>
       </section>
+      </FitPanel>
     </>
   );
 }
