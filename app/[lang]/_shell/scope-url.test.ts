@@ -29,10 +29,19 @@ test("instances are dropped without a service", () => {
   assert.equal(scopeHref("/ko/logs", sp(""), { instances: ["x"] }), "/ko/logs");
 });
 
-test("on the dashboard and trace pages a service opens its page", () => {
+test("on the dashboard a service opens its page", () => {
   assert.equal(scopeHref("/ko", sp(""), { service: "a" }), "/ko/services/a");
-  assert.equal(scopeHref("/en/traces/abc", sp("range=1h"), { service: "a" }), "/en/services/a");
-  assert.equal(scopeHref("/en/traces/abc", sp(""), {}), "/en");
+  assert.equal(scopeHref("/ko", sp(""), {}), "/ko");
+});
+
+test("trace search keeps its filters and drops the cursor; a trace page goes back to the search", () => {
+  assert.equal(scopeHref("/ko/traces", sp("range=6h&before=1-ab&service=a&instance=a-1"), { service: "b" }), "/ko/traces?range=6h&service=b");
+  // An endpoint is one service's SpanName: dropped when the service changes, kept for an instance-only change.
+  assert.equal(scopeHref("/ko/traces", sp("service=a&endpoint=GET+%2Fx"), { service: "b" }), "/ko/traces?service=b");
+  assert.equal(scopeHref("/ko/traces", sp("service=a&endpoint=GET+%2Fx"), { service: "a", instances: ["a-1"] }), "/ko/traces?service=a&endpoint=GET+%2Fx&instance=a-1");
+  assert.equal(scopeHref("/en/traces/abc", sp("range=1h"), { service: "a" }), "/en/traces?service=a");
+  assert.equal(scopeHref("/en/traces/abc", sp(""), {}), "/en/traces");
+  assert.equal(scopedHref("ko", "traces", { service: "a", instances: ["a-1"] }), "/ko/traces?service=a&instance=a-1");
 });
 
 test("scopedHref carries service and every instance, instances only with a service", () => {

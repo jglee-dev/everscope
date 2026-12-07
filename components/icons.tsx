@@ -78,6 +78,14 @@ export const CallsIcon = (p: Props) => (
   </Svg>
 );
 
+/** Trace search: a magnifying glass. */
+export const TracesIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M21 21l-4.3-4.3" />
+  </Svg>
+);
+
 /** Service: a stack of layers. */
 export const ServiceIcon = (p: Props) => (
   <Svg {...p}>
