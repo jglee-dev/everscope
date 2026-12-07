@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { CallsIcon, DashboardIcon, ErrorsIcon, LogsIcon, TopologyIcon } from "@/components/icons";
+import { CallsIcon, DashboardIcon, ErrorsIcon, LogsIcon, TopologyIcon, TracesIcon } from "@/components/icons";
 import { currentScope, scopedHref, type ScopedPage } from "./scope-url";
 
-type T = { dashboard: string; topology: string; errors: string; calls: string; logs: string };
+type T = { dashboard: string; topology: string; traces: string; errors: string; calls: string; logs: string };
 type Key = "dashboard" | "topology" | ScopedPage;
-const SECTIONS = ["topology", "errors", "calls", "logs"] as const;
+const SECTIONS = ["topology", "traces", "errors", "calls", "logs"] as const;
 
-/** Sidebar items with the active one highlighted; scoped pages (errors, calls, logs) carry the current service/instance. */
+/** Sidebar items with the active one highlighted; scoped pages (traces, errors, calls, logs) carry the current service/instance. */
 export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
   const scope = currentScope(pathname, useSearchParams());
@@ -17,7 +17,7 @@ export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const active: Key = section ?? "dashboard";
   // Service, trace and error-group pages highlight their parent section but are not that page itself.
   const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
-  const hrefs = { errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope) };
+  const hrefs = { traces: scopedHref(locale, "traces", scope), errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope) };
   return <NavList locale={locale} t={t} active={active} exact={exact} hrefs={hrefs} />;
 }
 
@@ -26,6 +26,7 @@ export function NavList({ locale, t, active, exact, hrefs }: { locale: string; t
   const items = [
     { key: "dashboard", href: `/${locale}`, label: t.dashboard, Icon: DashboardIcon },
     { key: "topology", href: `/${locale}/topology`, label: t.topology, Icon: TopologyIcon },
+    { key: "traces", href: hrefs?.traces ?? `/${locale}/traces`, label: t.traces, Icon: TracesIcon },
     { key: "errors", href: hrefs?.errors ?? `/${locale}/errors`, label: t.errors, Icon: ErrorsIcon },
     { key: "calls", href: hrefs?.calls ?? `/${locale}/calls`, label: t.calls, Icon: CallsIcon },
     { key: "logs", href: hrefs?.logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },

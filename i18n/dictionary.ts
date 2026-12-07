@@ -17,6 +17,7 @@ import * as topology from "./topology";
 import * as auth from "./auth";
 import * as errors from "./errors";
 import * as calls from "./calls";
+import * as traces from "./traces";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -41,6 +42,7 @@ export async function getDictionary() {
     auth: auth[l],
     errors: errors[l],
     calls: calls[l],
+    traces: traces[l],
   };
 }
 

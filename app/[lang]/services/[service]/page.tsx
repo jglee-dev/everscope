@@ -268,7 +268,9 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.name} className="border-t border-black/10 dark:border-white/10">
-                  <td className="min-w-36 px-3 py-2 font-mono wrap-anywhere">{r.name}</td>
+                  <td className="min-w-36 px-3 py-2 font-mono wrap-anywhere">
+                    <Link href={`/${locale}/traces?${setInstances(new URLSearchParams({ service, endpoint: r.name, ...(range !== "1h" && { range: range === "7d" ? "72h" : range }) }), instances)}`} className="hover:underline">{r.name}</Link>
+                  </td>
                   <td className={td}>{int.format(r.n)}</td>
                   <td className={td}>{ms.format(r.avg)}</td>
                   <td className={td}>{ms.format(r.p95)}</td>

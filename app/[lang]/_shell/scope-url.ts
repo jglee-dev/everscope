@@ -4,9 +4,9 @@ import { parseScope, setInstances, type Scope } from "../../../lib/scope.ts";
 type Params = { get(k: string): string | null; getAll(k: string): string[]; toString(): string };
 
 const SERVICE_PATH = /^\/[^/]+\/services\/([^/]+)/;
-// Pages that take the scope as ?service=&instance= (the list page is the first segment; /errors/<id> is a detail page).
-const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls)(\/|$)/;
-export type ScopedPage = "logs" | "errors" | "calls";
+// Pages that take the scope as ?service=&instance= (the list page is the first segment; /errors/<id> and /traces/<id> are detail pages).
+const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls|traces)(\/|$)/;
+export type ScopedPage = "logs" | "errors" | "calls" | "traces";
 
 /** The scope the current page shows: service from /services/<s> or ?service, instances from repeated ?instance. */
 export function currentScope(pathname: string, sp: Params): Scope {
@@ -26,6 +26,7 @@ export function scopeHref(pathname: string, sp: Params, next: Partial<Scope>): s
     const list = `${base}/${scoped[1]}`;
     const q = new URLSearchParams(pathname === list ? sp.toString() : "");
     q.delete("before"); // paging cursor belongs to the old result set
+    if (next.service !== sp.get("service")) q.delete("endpoint"); // a trace-search endpoint is one service's SpanName
     if (next.service) q.set("service", next.service);
     else q.delete("service");
     setInstances(q, instances);
@@ -42,7 +43,7 @@ export function scopeHref(pathname: string, sp: Params, next: Partial<Scope>): s
   return `${base}/services/${encodeURIComponent(next.service)}${s ? `?${s}` : ""}`;
 }
 
-/** Sidebar link to a scoped page (logs, errors, calls) carrying the current service and instances. */
+/** Sidebar link to a scoped page (logs, errors, calls, traces) carrying the current service and instances. */
 export function scopedHref(locale: string, page: ScopedPage, scope: Scope): string {
   const q = new URLSearchParams();
   if (scope.service) {
