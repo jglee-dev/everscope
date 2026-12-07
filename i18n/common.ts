@@ -6,7 +6,7 @@ export const en = {
   multiSelect: { all: "All", selected: "{n} selected", selectAll: "Select all", clear: "Clear", apply: "Apply" },
   theme: "Theme",
   themeNames: { system: "System", light: "Light", dark: "Dark" },
-  nav: { label: "Main menu", dashboard: "Dashboard", topology: "Topology", traces: "Trace search", errors: "Errors", calls: "SQL & external calls", logs: "Logs", open: "Open menu", close: "Close menu" },
+  nav: { label: "Main menu", dashboard: "Dashboard", topology: "Topology", traces: "Trace search", endpoints: "Endpoints", errors: "Errors", calls: "SQL & external calls", logs: "Logs", open: "Open menu", close: "Close menu" },
   scope: {
     label: "Service and instance",
     service: "Service",
@@ -33,7 +33,7 @@ export const ko: typeof en = {
   multiSelect: { all: "전체", selected: "{n}개 선택", selectAll: "모두 선택", clear: "선택 해제", apply: "적용" },
   theme: "테마",
   themeNames: { system: "시스템", light: "라이트", dark: "다크" },
-  nav: { label: "주 메뉴", dashboard: "대시보드", topology: "토폴로지", traces: "트레이스 검색", errors: "에러", calls: "SQL·외부 호출", logs: "로그", open: "메뉴 열기", close: "메뉴 닫기" },
+  nav: { label: "주 메뉴", dashboard: "대시보드", topology: "토폴로지", traces: "트레이스 검색", endpoints: "엔드포인트", errors: "에러", calls: "SQL·외부 호출", logs: "로그", open: "메뉴 열기", close: "메뉴 닫기" },
   scope: {
     label: "서비스 및 인스턴스",
     service: "서비스",
