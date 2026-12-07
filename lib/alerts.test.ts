@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCard, evaluate, webhookUrl, type Latest } from "./alerts.ts";
+import { buildCard, DEFAULT_RULES, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
 
 const healthy = { service: "api", n: 100, e: 0, p95: 100 };
 const live = { service: "api", instance: "api-1", ago: 5, since: 900 };
@@ -43,6 +43,50 @@ test("evaluate fires for stale instances and resolves when they report again or 
   assert.equal(back.ago, 5);
   assert.equal(evaluate([], [], prev)[0].state, "resolved");
   assert.deepEqual(evaluate([], [live], [{ ...prev[0], state: "resolved" }]), []);
+});
+
+test("evaluate uses per-service thresholds and min sample, and puts them on the card", () => {
+  const rules = new Map([["api", { ...DEFAULT_RULES, errorPct: 1, p95: 500, minSample: 200 }]]);
+  assert.deepEqual(evaluate([{ ...healthy, e: 2 }], [], [], rules, 0), [], "below the service's min sample");
+  const [a] = evaluate([{ ...healthy, n: 200, e: 2 }], [], [], rules, 0);
+  assert.deepEqual(a.limits, { errorPct: 1, p95: 500 });
+  assert.equal(evaluate([{ ...healthy, n: 200, p95: 500 }], [], [], rules, 0).length, 1, "p95 at the threshold");
+  assert.deepEqual(evaluate([{ ...healthy, e: 5 }], [], [], new Map([["other", { ...DEFAULT_RULES, errorPct: 50 }]]), 0).length, 1, "other services keep defaults");
+  const card = buildCard(a, { locale: "en", baseUrl: "http://x" });
+  assert.ok(JSON.stringify(card).includes("Error rate ≥ 1% or p95 ≥ 500 ms"));
+  // Resolving needs the service's own min sample too.
+  const prev = [firing("service_critical|api|", "service_critical")];
+  assert.deepEqual(evaluate([{ ...healthy, n: 100 }], [], prev, rules, 0), []);
+  assert.equal(evaluate([{ ...healthy, n: 200 }], [], prev, rules, 0)[0].state, "resolved");
+});
+
+test("evaluate sends nothing for a muted or disabled rule and keeps an open alert open until it is active again", () => {
+  const bad = [{ ...healthy, e: 5 }];
+  const down = [{ ...live, ago: 61 }];
+  const muted = new Map([["api", { ...DEFAULT_RULES, mutedUntil: 1000 }]]);
+  assert.deepEqual(evaluate(bad, down, [], muted, 999), [], "muted: no new alerts");
+  assert.equal(evaluate(bad, down, [], muted, 1000).length, 2, "mute over");
+  const off = new Map([["api", { ...DEFAULT_RULES, serviceCritical: false }]]);
+  assert.deepEqual(evaluate(bad, down, [], off, 0).map((a) => a.rule), ["instance_down"], "only the disabled rule is silenced");
+  // Recovered while muted/disabled: no RESOLVED yet (stays open), sent once the rule is active again.
+  const prev = [firing("service_critical|api|", "service_critical")];
+  assert.deepEqual(evaluate([healthy], [], prev, muted, 999), []);
+  assert.deepEqual(evaluate([healthy], [], prev, off, 0), []);
+  assert.equal(evaluate([healthy], [], prev, muted, 1000)[0].state, "resolved");
+  // Still failing after the mute: already firing, so no second FIRING.
+  assert.deepEqual(evaluate(bad, [], prev, muted, 1000), []);
+});
+
+test("ruleState: mute wins over the per-rule switch", () => {
+  const c = { ...DEFAULT_RULES, instanceDown: false, mutedUntil: 1000 };
+  assert.equal(ruleState(c, "service_critical", 999), "muted");
+  assert.equal(ruleState(c, "service_critical", 1000), "active");
+  assert.equal(ruleState(c, "instance_down", 1000), "off");
+});
+
+test("formatDuration", () => {
+  const t = { hour: "{h}h {m}m", min: "{m}m {s}s", sec: "{s}s" };
+  assert.deepEqual([formatDuration(-1, t), formatDuration(59.6, t), formatDuration(125, t), formatDuration(3725, t)], ["0s", "1m 0s", "2m 5s", "1h 2m"]);
 });
 
 test("buildCard builds a Teams message with a colored header and a link to the service", () => {

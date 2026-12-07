@@ -19,6 +19,7 @@ import * as errors from "./errors";
 import * as calls from "./calls";
 import * as traces from "./traces";
 import * as endpoints from "./endpoints";
+import * as alertsPage from "./alerts-page";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -45,6 +46,7 @@ export async function getDictionary() {
     calls: calls[l],
     traces: traces[l],
     endpoints: endpoints[l],
+    alertsPage: alertsPage[l],
   };
 }
 
