@@ -4,12 +4,7 @@
 import { exec, query } from "@/lib/clickhouse";
 import { INSTANCE_COL } from "@/lib/scope";
 import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, type InstanceRow, type Latest, type ServiceRow } from "@/lib/alerts";
-
-const DDL = `
-CREATE TABLE IF NOT EXISTS everscope_alerts (
-  ts DateTime64(3), key String, rule LowCardinality(String), service String, instance String,
-  state LowCardinality(String), summary String
-) ENGINE = MergeTree ORDER BY (key, ts) TTL toDateTime(ts) + INTERVAL 30 DAY`;
+import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
 
 // Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
 const SERVICES = `
@@ -38,7 +33,7 @@ const LATEST = `
 SELECT key, argMax(rule, ts) AS rule, argMax(service, ts) AS service, argMax(instance, ts) AS instance,
   argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age
 FROM everscope_alerts
-WHERE ts >= now() - INTERVAL 7 DAY
+WHERE ts >= now() - INTERVAL 30 DAY -- the whole TTL, as the history page: alerts open longer (muted, rule off) must still resolve
 GROUP BY key`;
 
 const INSERT = `
@@ -47,15 +42,15 @@ SELECT now64(3), {key:String}, {rule:String}, {service:String}, {instance:String
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
-let tableReady = false;
-
 async function tick(url: URL, opts: CardOptions) {
-  if (!tableReady) {
-    await exec(DDL);
-    tableReady = true;
-  }
-  const [services, instances, latest] = await Promise.all([query<ServiceRow>(SERVICES), query<InstanceRow>(INSTANCES), query<Latest>(LATEST)]);
-  for (const a of evaluate(services, instances, latest)) {
+  await ensureAlertTables();
+  const [services, instances, latest, rules] = await Promise.all([
+    query<ServiceRow>(SERVICES),
+    query<InstanceRow>(INSTANCES),
+    query<Latest>(LATEST),
+    loadRuleRows(), // per-service settings, read every tick so saves apply on the next one
+  ]);
+  for (const a of evaluate(services, instances, latest, toSettings(rules))) {
     const summary = a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms` : `ago=${a.ago ?? "-"}s`;
     try {
       await send(url, buildCard(a, opts));

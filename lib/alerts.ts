@@ -1,6 +1,6 @@
 // Teams alerts: rule evaluation -> transitions, Adaptive Card building and sending.
 // Pure apart from send(); no next/* imports so node:test and scripts/send-test-alert.ts can load it.
-import { CRITICAL, status } from "../app/[lang]/_dashboard/instances.ts";
+import { CRITICAL } from "../app/[lang]/_dashboard/instances.ts";
 import { INSTANCE_STALE_SEC } from "./scope.ts";
 import * as dict from "../i18n/alerts.ts";
 
@@ -24,6 +24,8 @@ export type Alert = {
   ago?: number;
   /** RESOLVED only: seconds since it fired. */
   lasted?: number;
+  /** service_critical: the thresholds used for this service (shown on the card). */
+  limits?: { errorPct: number; p95: number };
 };
 
 /** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */
@@ -31,20 +33,42 @@ export const MIN_SAMPLE = 20;
 /** A new instance that started up to this long before the old one went quiet still counts as its replacement (rolling deploys). */
 const REPLACE_SLACK_SEC = 120;
 
+/** Per-service rule settings (alerts settings page); services without a row use DEFAULT_RULES. `mutedUntil` = unix seconds, 0 = not muted. */
+export type RuleSettings = { errorPct: number; p95: number; minSample: number; serviceCritical: boolean; instanceDown: boolean; mutedUntil: number };
+export const DEFAULT_RULES: RuleSettings = { ...CRITICAL, minSample: MIN_SAMPLE, serviceCritical: true, instanceDown: true, mutedUntil: 0 };
+
+/** Whether a rule sends alerts for a service now (`now` = unix seconds). */
+export function ruleState(c: RuleSettings, rule: Rule, now: number): "muted" | "off" | "active" {
+  if (c.mutedUntil > now) return "muted";
+  return (rule === "service_critical" ? c.serviceCritical : c.instanceDown) ? "active" : "off";
+}
+
+/** "1h 5m" / "3m 2s" / "4s" in the given strings (Teams card and the alerts page). */
+export function formatDuration(sec: number, t: { hour: string; min: string; sec: string }): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s >= 3600) return t.hour.replace("{h}", String(Math.floor(s / 3600))).replace("{m}", String(Math.floor(s / 60) % 60));
+  return s >= 60 ? t.min.replace("{m}", String(Math.floor(s / 60))).replace("{s}", String(s % 60)) : t.sec.replace("{s}", String(s));
+}
+
 const keyOf = (rule: Rule, service: string, instance = "") => `${rule}|${service}|${instance}`;
 
 /**
  * Alerts to send this tick: FIRING for keys failing now that are not already firing,
  * RESOLVED for keys still firing that no longer fail. `instances` = everything seen in the last 15 minutes.
+ * `settings` = per-service overrides, `now` = unix seconds (for mutes).
  */
-export function evaluate(services: ServiceRow[], instances: InstanceRow[], latest: Latest[]): Alert[] {
+export function evaluate(services: ServiceRow[], instances: InstanceRow[], latest: Latest[], settings = new Map<string, RuleSettings>(), now = Date.now() / 1000): Alert[] {
+  const cfg = (service: string) => settings.get(service) ?? DEFAULT_RULES;
+  const active = (rule: Rule, service: string) => ruleState(cfg(service), rule, now) === "active";
   const failing = new Map<string, Alert>();
   const current = new Map<string, Partial<Alert>>();
   for (const s of services) {
+    const c = cfg(s.service);
     const errorPct = s.n ? (s.e * 100) / s.n : 0;
-    const a: Alert = { key: keyOf("service_critical", s.service), rule: "service_critical", state: "firing", service: s.service, instance: "", n: s.n, errorPct, p95: s.p95 };
+    const limits = { errorPct: c.errorPct, p95: c.p95 };
+    const a: Alert = { key: keyOf("service_critical", s.service), rule: "service_critical", state: "firing", service: s.service, instance: "", n: s.n, errorPct, p95: s.p95, limits };
     current.set(a.key, a);
-    if (s.n >= MIN_SAMPLE && status(errorPct, s.p95) === "critical") failing.set(a.key, a);
+    if (s.n >= c.minSample && (errorPct >= c.errorPct || s.p95 >= c.p95)) failing.set(a.key, a);
   }
   for (const i of instances) {
     const a: Alert = { key: keyOf("instance_down", i.service, i.instance), rule: "instance_down", state: "firing", service: i.service, instance: i.instance, ago: i.ago };
@@ -54,15 +78,17 @@ export function evaluate(services: ServiceRow[], instances: InstanceRow[], lates
     if (i.ago > INSTANCE_STALE_SEC && !replaced) failing.set(a.key, a);
   }
 
+  // A muted or disabled rule sends nothing either way: no new FIRING, and an open alert is neither resolved
+  // (nothing says it recovered) nor re-sent; it stays open and resolves normally once the rule is active again.
   const firing = new Map(latest.filter((l) => l.state === "firing").map((l) => [l.key, l]));
-  const out = [...failing.values()].filter((a) => !firing.has(a.key));
+  const out = [...failing.values()].filter((a) => !firing.has(a.key) && active(a.rule, a.service));
   for (const l of firing.values()) {
-    if (failing.has(l.key)) continue;
-    const now = current.get(l.key);
+    if (failing.has(l.key) || !active(l.rule, l.service)) continue;
+    const cur = current.get(l.key);
     // Too little or no traffic is not a recovery (an outage often cuts traffic): keep it open.
-    if (l.rule === "service_critical" && (now?.n ?? 0) < MIN_SAMPLE) continue;
+    if (l.rule === "service_critical" && (cur?.n ?? 0) < cfg(l.service).minSample) continue;
     const { key, rule, service, instance } = l;
-    out.push({ ...now, key, rule, service, instance, state: "resolved", lasted: l.age });
+    out.push({ ...cur, key, rule, service, instance, state: "resolved", lasted: l.age });
   }
   return out;
 }
@@ -72,11 +98,7 @@ export type CardOptions = { locale: "ko" | "en"; baseUrl: string; test?: boolean
 export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
   const t = dict[locale];
   const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const dur = (sec: number) => {
-    const s = Math.max(0, Math.round(sec));
-    if (s >= 3600) return t.hour.replace("{h}", String(Math.floor(s / 3600))).replace("{m}", String(Math.floor(s / 60) % 60));
-    return s >= 60 ? t.min.replace("{m}", String(Math.floor(s / 60))).replace("{s}", String(s % 60)) : t.sec.replace("{s}", String(s));
-  };
+  const dur = (sec: number) => formatDuration(sec, t);
 
   const firing = a.state === "firing";
   // An instance that resolved without reporting again (aged out or replaced) is not a recovery.
@@ -89,7 +111,8 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
     if (a.n !== undefined) {
       facts.push([t.errorRate, `${num.format(a.errorPct ?? 0)}%`], [t.p95, `${num.format(a.p95 ?? 0)} ms`], [t.transactions, num.format(a.n)]);
     }
-    facts.push([t.condition, t.criticalRule.replace("{e}", String(CRITICAL.errorPct)).replace("{p}", String(CRITICAL.p95))], [t.window, t.last5m]);
+    const lim = a.limits ?? CRITICAL;
+    facts.push([t.condition, t.criticalRule.replace("{e}", String(lim.errorPct)).replace("{p}", String(lim.p95))], [t.window, t.last5m]);
   } else {
     facts.push([t.lastData, a.ago === undefined ? t.noData : t.ago.replace("{d}", dur(a.ago))], [t.condition, t.staleRule.replace("{s}", String(INSTANCE_STALE_SEC))]);
   }
