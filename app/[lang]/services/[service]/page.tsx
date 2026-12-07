@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { parseScope, scopeWhere, setInstances } from "@/lib/scope";
+import { ENDPOINT_ID_SQL, endpointSearch } from "@/lib/endpoints";
 import { RAW_TTL_SECONDS, SERVICE_RANGES as RANGES, serviceSource, type ServiceRange as Range } from "@/lib/rollups";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
@@ -226,7 +227,7 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
 // Fixed height on small screens; on fit screens the chart stretches to the grid row.
 const CHART = "h-64 rounded-lg border border-black/10 p-4 dark:border-white/10 fit:h-auto fit:min-h-0 fit:px-3 fit:py-2";
 
-type Endpoint = { name: string; n: number; avg: number; p95: number; max: number; errorRate: number };
+type Endpoint = { id: string; name: string; n: number; avg: number; p95: number; max: number; errorRate: number };
 
 async function Endpoints({ service, instances, range, locale, dict }: Props) {
   const t = dict.service;
@@ -234,11 +235,11 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
   const src = await serviceSource(seconds);
   const scope = scopeWhere({ instances }, src.instance);
   const rows = await query<Endpoint>(
-    `SELECT SpanName AS name, ${src.calls} AS n, ${src.avgMs} AS avg, ${src.p95Ms} AS p95, ${src.maxMs} AS max,
+    `SELECT SpanName AS name, ${ENDPOINT_ID_SQL} AS id, ${src.calls} AS n, ${src.avgMs} AS avg, ${src.p95Ms} AS p95, ${src.maxMs} AS max,
             ${src.errors} / n AS errorRate
      FROM ${src.table}
      WHERE ServiceName = {service:String} AND ${src.where} AND ${src.ts} >= now() - {seconds:UInt32}${scope.sql}
-     GROUP BY name ORDER BY n DESC LIMIT 50`,
+     GROUP BY ServiceName, SpanName ORDER BY n DESC LIMIT 50`,
     { service, seconds, ...scope.params },
   );
   const int = new Intl.NumberFormat(locale);
@@ -269,7 +270,7 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
               {rows.map((r) => (
                 <tr key={r.name} className="border-t border-black/10 dark:border-white/10">
                   <td className="min-w-36 px-3 py-2 font-mono wrap-anywhere">
-                    <Link href={`/${locale}/traces?${setInstances(new URLSearchParams({ service, endpoint: r.name, ...(range !== "1h" && { range: range === "7d" ? "72h" : range }) }), instances)}`} className="hover:underline">{r.name}</Link>
+                    <Link href={`/${locale}/endpoints/${r.id}${endpointSearch({ service, instances, range, sort: "total", q: "" })}`} className="hover:underline">{r.name}</Link>
                   </td>
                   <td className={td}>{int.format(r.n)}</td>
                   <td className={td}>{ms.format(r.avg)}</td>

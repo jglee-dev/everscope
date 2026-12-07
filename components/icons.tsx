@@ -86,6 +86,13 @@ export const TracesIcon = (p: Props) => (
   </Svg>
 );
 
+/** Endpoints: a ranked bar list. */
+export const EndpointsIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M4 6h16M4 12h11M4 18h6" />
+  </Svg>
+);
+
 /** Service: a stack of layers. */
 export const ServiceIcon = (p: Props) => (
   <Svg {...p}>
