@@ -5,20 +5,13 @@ import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import { serviceSource } from "@/lib/rollups";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
+import { limitsFor, RANK, status, type InstanceStatus as Status } from "../../_dashboard/instances";
+import { loadRules } from "../../_dashboard/overview";
 import InstanceSelectAll from "./instance-select-all";
 
-type Status = "critical" | "warning" | "normal" | "noData";
 type TraceRow = { id: string; n: number; p95: number; e: number; ago: number; span: number };
 type MetricRow = { id: string; heap: number; heapLimit: number; cpu: number; hasCpu: number; ago: number };
 
-// Same thresholds as the dashboard health cards (app/[lang]/_dashboard/overview.tsx).
-function status(errorPct: number, p95: number): Status {
-  if (errorPct >= 5 || p95 >= 2000) return "critical";
-  if (errorPct >= 1 || p95 >= 1000) return "warning";
-  return "normal";
-}
-// "No data" sorts last: an instance that stopped reporting has usually been replaced by a new id.
-const RANK: Record<Status, number> = { critical: 0, warning: 1, normal: 2, noData: 3 };
 const TEXT: Record<Status, string> = {
   critical: "text-red-600 dark:text-red-400",
   warning: "text-amber-600 dark:text-amber-400",
@@ -51,7 +44,7 @@ export default async function Instances({
   const t = dict.service;
   const params = { service, seconds };
   const src = await serviceSource(seconds);
-  const [traces, metrics] = await Promise.all([
+  const [traces, metrics, limits] = await Promise.all([
     query<TraceRow>(
       `SELECT ${src.instance} AS id, ${src.calls} AS n, ${src.p95Ms} AS p95,
               ${src.errors} AS e, greatest(0, dateDiff('second', ${src.last}, now())) AS ago,
@@ -84,6 +77,8 @@ export default async function Instances({
        ) GROUP BY k`,
       params,
     ),
+    // Same per-service thresholds as the dashboard cards and alerts.
+    loadRules().then((rules) => limitsFor(rules, service)),
   ]);
 
   const tById = new Map(traces.map((r) => [r.id, r]));
@@ -104,7 +99,7 @@ export default async function Instances({
         heap: m && m.heapLimit > 0 ? m.heap / m.heapLimit : null,
         cpu: m?.hasCpu ? m.cpu : null,
         ago,
-        status: ago > INSTANCE_STALE_SEC ? ("noData" as const) : status(err ?? 0, p95 ?? 0),
+        status: ago > INSTANCE_STALE_SEC ? ("noData" as const) : status(err ?? 0, p95 ?? 0, limits),
       };
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status] || (b.err ?? 0) - (a.err ?? 0) || (b.p95 ?? 0) - (a.p95 ?? 0) || a.ago - b.ago);
@@ -198,8 +193,8 @@ export default async function Instances({
                       )}
                     </td>
                     <td className={td}>{r.status === "noData" ? "–" : dash(r.tps, n1.format)}</td>
-                    <td className={`${td} ${r.p95 === null ? "" : TEXT[status(0, r.p95)]}`}>{dash(r.p95, n0.format)}</td>
-                    <td className={`${td} ${r.err === null ? "" : TEXT[status(r.err, 0)]}`}>{dash(r.err, (v) => pct.format(v / 100))}</td>
+                    <td className={`${td} ${r.p95 === null ? "" : TEXT[status(0, r.p95, limits)]}`}>{dash(r.p95, n0.format)}</td>
+                    <td className={`${td} ${r.err === null ? "" : TEXT[status(r.err, 0, limits)]}`}>{dash(r.err, (v) => pct.format(v / 100))}</td>
                     <td className={td}>{dash(r.heap, pct.format)}</td>
                     <td className={td}>{dash(r.cpu, pct.format)}</td>
                     <td className={`${td} whitespace-nowrap`}>{Number.isFinite(r.ago) ? ago(r.ago) : "–"}</td>

@@ -1,6 +1,6 @@
 // Teams alerts: rule evaluation -> transitions, Adaptive Card building and sending.
 // Pure apart from send(); no next/* imports so node:test and scripts/send-test-alert.ts can load it.
-import { CRITICAL } from "../app/[lang]/_dashboard/instances.ts";
+import { CRITICAL, type Thresholds } from "../app/[lang]/_dashboard/instances.ts";
 import { INSTANCE_STALE_SEC } from "./scope.ts";
 import * as dict from "../i18n/alerts.ts";
 
@@ -25,7 +25,7 @@ export type Alert = {
   /** RESOLVED only: seconds since it fired. */
   lasted?: number;
   /** service_critical: the thresholds used for this service (shown on the card). */
-  limits?: { errorPct: number; p95: number };
+  limits?: Thresholds;
 };
 
 /** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */

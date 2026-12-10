@@ -4,7 +4,9 @@ import { query } from "@/lib/clickhouse";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
 import { INSTANCE_COL } from "@/lib/scope";
-import { cardStatus, instanceStatus, RANK, status, type InstanceRow, type InstanceStatus, type Status } from "./instances";
+import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
+import type { RuleSettings } from "@/lib/alerts";
+import { cardStatus, instanceStatus, limitsFor, RANK, status, type InstanceRow, type InstanceStatus, type Status } from "./instances";
 
 type Props = { locale: Locale; t: Dictionary["services"]; common: Dictionary["common"] };
 
@@ -37,17 +39,32 @@ const loadStats = cache(() =>
     GROUP BY GROUPING SETS ((ServiceName), ())`),
 );
 
+// Per-service thresholds from the alert rules, once per request; also used by the topology and service pages.
+// Colours are cosmetic: if the rules can't be read (no DDL rights, transient error), fall back to the defaults.
+export const loadRules = cache(async () => {
+  try {
+    await ensureAlertTables(); // a fresh DB has no rules table yet
+    return toSettings(await loadRuleRows());
+  } catch (e) {
+    console.error("alert rules unavailable, using default thresholds", e);
+    return new Map<string, RuleSettings>();
+  }
+});
+
 // Per-instance stats for the last `seconds` (default: the dashboard's 5 min); `ago` = seconds since the instance's last span (stale -> "no data").
 // Also used by the topology page.
-export const loadInstances = cache(async (seconds: number = WINDOW) =>
-  (await query<InstanceRow>(`
+export const loadInstances = cache(async (seconds: number = WINDOW) => {
+  const [rows, rules] = await Promise.all([
+    query<InstanceRow>(`
     SELECT ServiceName AS service, ${INSTANCE_COL} AS id, count() AS n, countIf(StatusCode = 'Error') AS e,
       quantile(0.95)(Duration) / 1e6 AS p95, dateDiff('second', max(Timestamp), now()) AS ago
     FROM otel_traces
     WHERE Timestamp >= now() - {seconds:UInt32} - 10 AND Timestamp < now() - 10 AND SpanKind = 'Server' AND id != ''
-    GROUP BY service, id`, { seconds })
-  ).map((r) => ({ ...r, status: instanceStatus(r) })),
-);
+    GROUP BY service, id`, { seconds }),
+    loadRules(),
+  ]);
+  return rows.map((r) => ({ ...r, status: instanceStatus(r, limitsFor(rules, r.service)) }));
+});
 
 const TEXT: Record<InstanceStatus, string> = {
   normal: "",
@@ -83,6 +100,7 @@ export async function KpiTiles({ locale, t, common }: Props) {
   const tiles: { label: string; value: string; cur: number; prev: number | null; status?: Status }[] = [
     { label: t.kpi.tps, value: n1.format(all.n / WINDOW), cur: all.n, prev: all.pn || null },
     { label: t.kpi.avg, value: n0.format(all.avg ?? 0), cur: all.avg ?? 0, prev: all.pavg },
+    // Fleet-wide p95 / error rate are not any one service's: they keep the global defaults (the instance tile grades per service).
     { label: t.kpi.p95, value: n0.format(all.p95 ?? 0), cur: all.p95 ?? 0, prev: all.pp95, status: status(0, all.p95 ?? 0) },
     { label: t.kpi.errorRate, value: pct.format(err / 100), cur: err, prev: perr, status: status(err, 0) },
     { label: t.kpi.errors, value: n0.format(all.e), cur: all.e, prev: all.pn ? all.pe : null },
@@ -131,9 +149,10 @@ function Delta({ cur, prev, locale, t }: { cur: number; prev: number | null; loc
 }
 
 export async function HealthCards({ locale, t, common }: Props) {
-  const [rows, instances, buckets] = await Promise.all([
+  const [rows, instances, rules, buckets] = await Promise.all([
     loadStats(),
     loadInstances(),
+    loadRules(),
     // Bucket index relative to ClickHouse's now() so app/DB clock skew can't shift the sparkline.
     query<Bucket>(`
       SELECT ServiceName AS name, least(intDiv(dateDiff('second', Timestamp, now() - 10), 10), ${BUCKETS - 1}) AS ago, count() AS c
@@ -152,8 +171,9 @@ export async function HealthCards({ locale, t, common }: Props) {
       const insts = instances
         .filter((i) => i.service === r.name)
         .sort((a, b) => RANK[a.status] - RANK[b.status] || a.id.localeCompare(b.id));
-      const card = cardStatus(silent ? "critical" : status(err, p95), insts);
-      return { name: r.name, tps: r.n / WINDOW, p95, err, silent, insts, ...card };
+      const limits = limitsFor(rules, r.name);
+      const card = cardStatus(silent ? "critical" : status(err, p95, limits), insts);
+      return { name: r.name, tps: r.n / WINDOW, p95, err, silent, insts, limits, ...card };
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status] || b.err - a.err || b.p95 - a.p95);
   if (cards.length === 0) return <p className="py-4 text-center text-sm opacity-60">{common.noData}</p>;
@@ -193,8 +213,8 @@ export async function HealthCards({ locale, t, common }: Props) {
             <div className="flex items-center gap-3 text-xs">
               <dl className="flex gap-3">
                 <Stat label={t.tps} value={n1.format(c.tps)} />
-                <Stat label={t.p95} value={`${n0.format(c.p95)} ${common.ms}`} warn={TEXT[status(0, c.p95)]} />
-                <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0)]} />
+                <Stat label={t.p95} value={`${n0.format(c.p95)} ${common.ms}`} warn={TEXT[status(0, c.p95, c.limits)]} />
+                <Stat label={t.errorRate} value={pct.format(c.err / 100)} warn={TEXT[status(c.err, 0, c.limits)]} />
               </dl>
               <Sparkline values={series.get(c.name) ?? Array(BUCKETS).fill(0)} />
             </div>

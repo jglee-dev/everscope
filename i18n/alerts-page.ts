@@ -80,7 +80,7 @@ export const ko: typeof en = {
   since: "{t}부터",
   last: "최근 상태",
   serviceLink: "서비스",
-  errorTraces: "오류 트레이스",
+  errorTraces: "에러 트레이스",
   muted: "음소거",
   disabled: "규칙 꺼짐",
   summaryTitle: "규칙별 요약 ({range})",

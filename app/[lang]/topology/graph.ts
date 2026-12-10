@@ -1,5 +1,5 @@
 // Pure topology transforms (rows -> graph) and the layered layout; free of React/DB so node:test can import them.
-import { cardStatus, instanceStatus, RANK, status, type InstanceRow, type InstanceStatus, type Status } from "../_dashboard/instances.ts";
+import { cardStatus, instanceStatus, limitsFor, RANK, status, type InstanceRow, type InstanceStatus, type Status, type Thresholds } from "../_dashboard/instances.ts";
 
 export const RANGES = { "5m": 300, "15m": 900, "1h": 3600 } as const;
 export type Range = keyof typeof RANGES;
@@ -32,7 +32,8 @@ const pct = (e: number, n: number) => (n ? (e * 100) / n : 0);
 /** The callee instance to blame: the worst live one, only if it is actually unhealthy (instances arrive sorted). */
 export const culprit = (insts: Inst[]) => insts.find((i) => i.status === "critical" || i.status === "warning");
 
-export function buildGraph(rows: EdgeRow[], dbRows: DbRow[], instRows: InstanceRow[], seconds: number, lost: LostRow[] = []) {
+/** `rules` = per-service critical thresholds (alert-rule overrides); missing services use the defaults. */
+export function buildGraph(rows: EdgeRow[], dbRows: DbRow[], instRows: InstanceRow[], seconds: number, lost: LostRow[] = [], rules = new Map<string, Thresholds>()) {
   const nodes = new Map<string, Node>();
   const edges: Edge[] = [];
   const empty = () => ({ tps: 0, err: 0, p95: 0, status: "normal" as Status, instances: [] });
@@ -41,19 +42,19 @@ export function buildGraph(rows: EdgeRow[], dbRows: DbRow[], instRows: InstanceR
     if (!nodes.has(id)) nodes.set(id, { id, kind: "service", name, ...empty() });
     return nodes.get(id)!;
   };
-  const edge = (from: string, to: string, r: { n: number; e: number; p95: number }) => {
+  const edge = (from: string, to: string, r: { n: number; e: number; p95: number }, limits?: Thresholds) => {
     const err = pct(r.e, r.n);
-    edges.push({ from, to, tps: r.n / seconds, err, p95: r.p95, status: status(err, r.p95) });
+    edges.push({ from, to, tps: r.n / seconds, err, p95: r.p95, status: status(err, r.p95, limits) });
   };
 
   for (const r of rows.filter((r) => r.total)) Object.assign(service(r.target), { tps: r.n / seconds, err: pct(r.e, r.n), p95: r.p95 });
   for (const r of instRows) {
     const s = service(r.service);
-    s.instances.push({ id: r.id, status: instanceStatus(r), err: pct(r.e, r.n), p95: r.p95 });
+    s.instances.push({ id: r.id, status: instanceStatus(r, limitsFor(rules, r.service)), err: pct(r.e, r.n), p95: r.p95 });
   }
   for (const s of nodes.values()) {
     s.instances.sort((a, b) => RANK[a.status] - RANK[b.status] || b.err - a.err || b.p95 - a.p95 || a.id.localeCompare(b.id));
-    s.status = cardStatus(status(s.err, s.p95), s.instances).status;
+    s.status = cardStatus(status(s.err, s.p95, limitsFor(rules, s.name)), s.instances).status;
   }
 
   // Calls that never reached the callee are only visible on the caller side: add them to the caller -> callee pair,
@@ -69,10 +70,12 @@ export function buildGraph(rows: EdgeRow[], dbRows: DbRow[], instRows: InstanceR
   }
   for (const r of pairs.values()) {
     if (r.source === r.target) continue; // self-calls are not edges
+    // An edge is graded by its callee's thresholds (its latency and errors are the callee's); DB edges use the defaults.
+    const limits = limitsFor(rules, r.target);
     if (r.source === "") {
       if (!nodes.has(EXTERNAL)) nodes.set(EXTERNAL, { id: EXTERNAL, kind: "external", name: "", ...empty() });
-      edge(EXTERNAL, service(r.target).id, r);
-    } else edge(service(r.source).id, service(r.target).id, r);
+      edge(EXTERNAL, service(r.target).id, r, limits);
+    } else edge(service(r.source).id, service(r.target).id, r, limits);
   }
   for (const r of dbRows) {
     // An in-memory DB (db '') is private to its service: never merge two services into one node.
