@@ -84,6 +84,31 @@ test("ruleState: mute wins over the per-rule switch", () => {
   assert.equal(ruleState(c, "instance_down", 1000), "off");
 });
 
+test("evaluate fires slo_burn on a fast burn in both windows and resolves when it drops", () => {
+  const slo = { id: "0123456789abcdef", name: "Checkout", service: "api", target: 99.9, burn1h: 20, burn5m: 15, calls5m: 500 };
+  const [a] = evaluate([], [], [], undefined, 0, [slo]);
+  assert.equal(a.key, "slo_burn|api|0123456789abcdef");
+  assert.equal(a.rule, "slo_burn");
+  assert.equal(a.slo?.name, "Checkout");
+  assert.deepEqual(evaluate([], [], [], undefined, 0, [{ ...slo, burn5m: 10 }]), [], "the 5m window has recovered");
+  assert.deepEqual(evaluate([], [], [], undefined, 0, [{ ...slo, calls5m: 10 }]), [], "below min sample");
+  assert.deepEqual(evaluate([], [], [], new Map([["api", { ...DEFAULT_RULES, mutedUntil: 10 }]]), 0, [slo]), [], "follows the service mute");
+  assert.deepEqual(evaluate([], [], [], new Map([["api", { ...DEFAULT_RULES, serviceCritical: false, instanceDown: false }]]), 0, [slo]).length, 1, "no switch of its own");
+
+  const prev = [firing("slo_burn|api|0123456789abcdef", "slo_burn")];
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, [slo]), [], "already firing");
+  const [r] = evaluate([], [], prev, undefined, 0, [{ ...slo, burn1h: 3, burn5m: 0 }]);
+  assert.equal(r.state, "resolved");
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, [{ ...slo, burn1h: 0, burn5m: 0, calls5m: 0 }]), [], "no traffic is not a recovery");
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, undefined), [], "SLOs unreadable: left open");
+  assert.equal(evaluate([], [], prev, undefined, 0, [])[0].state, "resolved", "SLO deleted");
+
+  const card = buildCard(a, { locale: "en", baseUrl: "https://apm.example.com" });
+  assert.equal(header(card).text, "[FIRING] SLO fast burn: api / Checkout");
+  assert.ok(JSON.stringify(card).includes("1h and 5m burn rate both ≥ 14.4×"));
+  assert.equal(card.attachments[0].content.actions[0].url, "https://apm.example.com/en/slo/0123456789abcdef");
+});
+
 test("formatDuration", () => {
   const t = { hour: "{h}h {m}m", min: "{m}m {s}s", sec: "{s}s" };
   assert.deepEqual([formatDuration(-1, t), formatDuration(59.6, t), formatDuration(125, t), formatDuration(3725, t)], ["0s", "1m 0s", "2m 5s", "1h 2m"]);

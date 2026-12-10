@@ -57,6 +57,7 @@ test("errors and calls keep their query like logs; a detail page goes back to it
   assert.equal(scopeHref("/ko/endpoints", sp("range=7d&sort=p95&service=a"), { service: "b" }), "/ko/endpoints?range=7d&sort=p95&service=b");
   assert.equal(scopeHref("/ko/endpoints/abc123", sp("range=7d&service=a"), { service: "b" }), "/ko/endpoints?service=b");
   assert.equal(scopedHref("en", "endpoints", { service: "a", instances: ["a-1"] }), "/en/endpoints?service=a&instance=a-1");
+  assert.equal(scopeHref("/ko/slo/0123456789abcdef", sp("service=a"), { service: "b" }), "/ko/slo?service=b");
 });
 
 test("alerts keep range and rule; the settings page goes back to the alert list", () => {

@@ -4,7 +4,7 @@ import Link from "next/link";
 import FitPanel from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
 import { currentAccount } from "@/lib/auth/current-user";
-import { alertSearch, parseAlertParams, RULES } from "@/lib/alert-history";
+import { alertSearch, parseAlertParams } from "@/lib/alert-history";
 import { ensureAlertTables, FOREVER, loadRuleRows, MUTES, servicesSeenSql, type RuleError, type RuleRow } from "@/lib/alert-rules";
 import { DEFAULT_RULES } from "@/lib/alerts";
 import { serviceSource } from "@/lib/rollups";
@@ -14,6 +14,8 @@ import OffNote from "../off-note";
 import { saveAlertRule } from "./actions";
 
 type T = Dictionary["alertsPage"];
+// Rules with an on/off switch (slo_burn follows the mute only).
+const TOGGLES = ["service_critical", "instance_down"] as const;
 
 export async function generateMetadata(): Promise<Metadata> {
   const { alertsPage, common } = await getDictionary();
@@ -82,7 +84,7 @@ async function RuleTable({ locale, t, readOnly }: { locale: Locale; t: T; readOn
     !r?.muted ? t.notMuted : r.mutedUntil >= FOREVER ? t.mutedForever : t.mutedUntil.replace("{t}", abs.format(r.mutedUntil * 1000));
   const th = "px-3 py-2 text-left font-medium whitespace-nowrap";
   const td = "px-3 py-2 align-middle";
-  const on = (r: (typeof RULES)[number]) => t.set.on.replace("{rule}", t.rules[r]);
+  const on = (r: (typeof TOGGLES)[number]) => t.set.on.replace("{rule}", t.rules[r]);
 
   return (
     <FitPanel className="fit:flex-1" label={admin ? undefined : t.settingsTitle}>
@@ -97,7 +99,7 @@ async function RuleTable({ locale, t, readOnly }: { locale: Locale; t: T; readOn
               <th className={th}>{t.set.errorPct}</th>
               <th className={th}>{t.set.p95}</th>
               <th className={th}>{t.set.minSample}</th>
-              {RULES.map((r) => (
+              {TOGGLES.map((r) => (
                 <th key={r} className={th}>
                   {on(r)}
                 </th>

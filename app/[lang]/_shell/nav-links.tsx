@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BellIcon, CallsIcon, DashboardIcon, EndpointsIcon, ErrorsIcon, LogsIcon, TopologyIcon, TracesIcon } from "@/components/icons";
+import { BellIcon, CallsIcon, DashboardIcon, EndpointsIcon, ErrorsIcon, LogsIcon, TargetIcon, TopologyIcon, TracesIcon } from "@/components/icons";
 import { currentScope, scopedHref, type ScopedPage } from "./scope-url";
 
-type T = { dashboard: string; topology: string; traces: string; endpoints: string; errors: string; calls: string; logs: string; alerts: string };
+type T = { dashboard: string; topology: string; traces: string; endpoints: string; errors: string; calls: string; logs: string; slo: string; alerts: string };
 type Key = "dashboard" | "topology" | ScopedPage;
-const SECTIONS = ["topology", "traces", "endpoints", "errors", "calls", "logs", "alerts"] as const;
+const SECTIONS = ["topology", "traces", "endpoints", "errors", "calls", "logs", "slo", "alerts"] as const;
 
-/** Sidebar items with the active one highlighted; scoped pages (traces, endpoints, errors, calls, logs, alerts) carry the current service/instance. */
+/** Sidebar items with the active one highlighted; scoped pages (traces, endpoints, errors, calls, logs, slo, alerts) carry the current service/instance. */
 export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
   const scope = currentScope(pathname, useSearchParams());
@@ -19,7 +19,7 @@ export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const active: Key | undefined = section ?? (offNav ? undefined : "dashboard");
   // Service, trace and error-group pages highlight their parent section but are not that page itself.
   const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
-  const hrefs = { traces: scopedHref(locale, "traces", scope), endpoints: scopedHref(locale, "endpoints", scope), errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope), alerts: scopedHref(locale, "alerts", scope) };
+  const hrefs = { traces: scopedHref(locale, "traces", scope), endpoints: scopedHref(locale, "endpoints", scope), errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope), slo: scopedHref(locale, "slo", scope), alerts: scopedHref(locale, "alerts", scope) };
   return <NavList locale={locale} t={t} active={active} exact={exact} hrefs={hrefs} />;
 }
 
@@ -33,6 +33,7 @@ export function NavList({ locale, t, active, exact, hrefs }: { locale: string; t
     { key: "errors", href: hrefs?.errors ?? `/${locale}/errors`, label: t.errors, Icon: ErrorsIcon },
     { key: "calls", href: hrefs?.calls ?? `/${locale}/calls`, label: t.calls, Icon: CallsIcon },
     { key: "logs", href: hrefs?.logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },
+    { key: "slo", href: hrefs?.slo ?? `/${locale}/slo`, label: t.slo, Icon: TargetIcon },
     { key: "alerts", href: hrefs?.alerts ?? `/${locale}/alerts`, label: t.alerts, Icon: BellIcon },
   ] as const;
   return (

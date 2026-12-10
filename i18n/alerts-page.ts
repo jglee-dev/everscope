@@ -19,6 +19,7 @@ export const en = {
   last: "Latest",
   serviceLink: "Service",
   errorTraces: "Error traces",
+  sloLink: "SLO",
   muted: "muted",
   disabled: "rule off",
   summaryTitle: "By rule ({range})",
@@ -34,7 +35,7 @@ export const en = {
   retention: "History is kept for 30 days.",
   // Settings page
   back: "Back to alerts",
-  settingsNote: "Empty fields use the default (shown greyed). Muted or switched-off rules send no new alerts; an alert already open stays open and resolves normally once the rule is active again.",
+  settingsNote: "Empty fields use the default (shown greyed). SLO burn alerts follow the mute and min. transactions (per hour). Muted or switched-off rules send no new alerts; an alert already open stays open and resolves normally once the rule is active again.",
   servicesNote: "Services seen in the last 24 hours, plus any with saved settings.",
   noServices: "No services in the last 24 hours.",
   set: {
@@ -81,6 +82,7 @@ export const ko: typeof en = {
   last: "최근 상태",
   serviceLink: "서비스",
   errorTraces: "에러 트레이스",
+  sloLink: "SLO",
   muted: "음소거",
   disabled: "규칙 꺼짐",
   summaryTitle: "규칙별 요약 ({range})",
@@ -95,7 +97,7 @@ export const ko: typeof en = {
   emptyNote: "알림은 서버에 TEAMS_WEBHOOK_URL이 설정된 경우에만 평가됩니다. 설정 방법은 저장소의 docs/teams-webhook.md를 참고하세요.",
   retention: "이력은 30일간 보관됩니다.",
   back: "알림으로",
-  settingsNote: "빈 칸은 기본값(흐리게 표시)을 사용합니다. 음소거되었거나 꺼진 규칙은 새 알림을 보내지 않으며, 이미 발생 중인 알림은 그대로 유지되다가 규칙이 다시 켜지면 정상적으로 해소됩니다.",
+  settingsNote: "빈 칸은 기본값(흐리게 표시)을 사용합니다. SLO 소진 알림은 음소거와 최소 트랜잭션(1시간 기준)을 따릅니다. 음소거되었거나 꺼진 규칙은 새 알림을 보내지 않으며, 이미 발생 중인 알림은 그대로 유지되다가 규칙이 다시 켜지면 정상적으로 해소됩니다.",
   servicesNote: "최근 24시간 안에 보인 서비스와 설정이 저장된 서비스입니다.",
   noServices: "최근 24시간 안에 보인 서비스가 없습니다.",
   set: {

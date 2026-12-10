@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS everscope_alerts (
 
 export const ALERT_RANGES = { "24h": 86400, "7d": 604800, "30d": 2592000 } as const;
 export type AlertRange = keyof typeof ALERT_RANGES;
-export const RULES: readonly Rule[] = ["service_critical", "instance_down"];
+export const RULES: readonly Rule[] = ["service_critical", "instance_down", "slo_burn"];
 /** Episodes shown at most (newest first); the page says so when it is hit. */
 export const EPISODE_LIMIT = 200;
 /** "Firing now" rows shown at most; the count reads "100+" when it is hit. */

@@ -69,6 +69,15 @@ export const BellIcon = (p: Props) => (
   </Svg>
 );
 
+/** SLO: a target. */
+export const TargetIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="5" />
+    <circle cx="12" cy="12" r="1" />
+  </Svg>
+);
+
 /** Errors: a warning triangle. */
 export const ErrorsIcon = (p: Props) => (
   <Svg {...p}>
