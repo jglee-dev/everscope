@@ -3,6 +3,7 @@ import { isLevel, minSeverity, type Level } from "./severity.ts";
 import { INSTANCE_COL, parseScope } from "./scope.ts";
 import type { Param } from "./clickhouse.ts";
 import { RAW_TTL_SECONDS } from "./rollups.ts";
+import { ACTIVE_BODY } from "./active.ts";
 import { parseWindow, setWindow, windowParams, windowWhere, type TimeWindow } from "./time-window.ts";
 
 // Histogram bucket size scales with the range (~60-72 bars).
@@ -76,6 +77,9 @@ export function toSearch(f: LogFilters, over: Partial<LogFilters> = {}): string 
 export function buildWhere(f: LogFilters, { paging = true } = {}) {
   const where = [windowWhere(f.w, "Timestamp")];
   const params: Record<string, Param> = { ...windowParams(f.w) };
+  // The active-service extension's snapshots are data for /active, not application logs.
+  where.push("Body != {activeBody:String}");
+  params.activeBody = ACTIVE_BODY;
   if (f.service) {
     where.push("ServiceName = {service:String}");
     params.service = f.service;

@@ -30,12 +30,17 @@ services:
   # Two instances per service, as in production. service.instance.id is set explicitly so
   # instances have readable, stable names (in Kubernetes this is usually the pod name).
   kotlin-api-1: &kotlin
-    build: ./samples/kotlin-api
+    build:
+      context: ./samples/kotlin-api
+      additional_contexts: { active-extension: ./samples/otel-active-extension }
     environment: &kotlin-env
       OTEL_SERVICE_NAME: kotlin-api
       OTEL_RESOURCE_ATTRIBUTES: service.instance.id=kotlin-api-1,service.version=1.4.0
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_METRIC_EXPORT_INTERVAL: "10000"
+      # Active service snapshots (the agent exports logs over OTLP by default).
+      EVERSCOPE_ACTIVE_INTERVAL: "5"
+      EVERSCOPE_ACTIVE_MIN_MS: "0"
       ERROR_PERCENT: "0"
     ports: ["8080:8080"]
     depends_on: [otel-collector]
@@ -71,10 +76,18 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node-api-2,service.version=2.1.0
     ports: ["3002:3001"]
 
-  # Steady traffic so dashboards have data during development (alternates node instances).
+  # Steady traffic so dashboards have data during development (alternates node instances), plus two slow
+  # /reports loops per kotlin instance (1-10 s each) so the active service screen has requests in flight.
   loadgen:
     image: busybox:1.37
-    command: ["sh", "-c", "while true; do wget -q -O /dev/null http://node-api-1:3001/order; wget -q -O /dev/null http://node-api-2:3001/order; sleep 0.2; done"]
+    command:
+      - sh
+      - -c
+      - |
+        for h in kotlin-api-1 kotlin-api-1 kotlin-api-2 kotlin-api-2; do
+          (while true; do wget -q -O /dev/null http://$$h:8080/reports; sleep 1; done) &
+        done
+        while true; do wget -q -O /dev/null http://node-api-1:3001/order; wget -q -O /dev/null http://node-api-2:3001/order; sleep 0.2; done
     depends_on: [node-api-1, node-api-2]
 
 volumes:

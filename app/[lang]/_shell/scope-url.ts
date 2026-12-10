@@ -4,10 +4,10 @@ import { parseScope, setInstances, type Scope } from "../../../lib/scope.ts";
 type Params = { get(k: string): string | null; getAll(k: string): string[]; toString(): string };
 
 const SERVICE_PATH = /^\/[^/]+\/services\/([^/]+)/;
-// Pages that take the scope as ?service=&instance= (the list page is the first segment; /errors/<id>, /traces/<id>, /endpoints/<id>, /slo/<id>, /alerts/settings are sub-pages).
-const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls|traces|endpoints|slo|alerts)(\/|$)/;
-export type ScopedPage = "logs" | "errors" | "calls" | "traces" | "endpoints" | "slo" | "alerts";
-// Pages that take an absolute ?from=&to= window (SLO and alerts use fixed windows).
+// Pages that take the scope as ?service=&instance= (active has no sub-pages; the list page is the first segment; /errors/<id>, /traces/<id>, /endpoints/<id>, /slo/<id>, /alerts/settings are sub-pages).
+const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls|traces|endpoints|slo|alerts|active)(\/|$)/;
+export type ScopedPage = "logs" | "errors" | "calls" | "traces" | "endpoints" | "slo" | "alerts" | "active";
+// Pages that take an absolute ?from=&to= window (SLO and alerts use fixed windows; active is always now).
 const WINDOWED: ScopedPage[] = ["logs", "errors", "calls", "traces", "endpoints"];
 
 /** Copy ?from=&to= (the time window is not tied to a scope); each page re-validates them. */
@@ -58,7 +58,7 @@ export function scopeHref(pathname: string, sp: Params, next: Partial<Scope>): s
 }
 
 /**
- * Sidebar link to a scoped page (logs, errors, calls, traces, endpoints, slo, alerts) carrying the current service and
+ * Sidebar link to a scoped page (logs, errors, calls, traces, endpoints, slo, alerts, active) carrying the current service and
  * instances, and the current absolute time window (`sp`) to the pages that take one.
  */
 export function scopedHref(locale: string, page: ScopedPage, scope: Scope, sp?: Pick<Params, "get">): string {

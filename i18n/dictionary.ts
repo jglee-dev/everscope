@@ -23,6 +23,7 @@ import * as alertsPage from "./alerts-page";
 import * as users from "./users";
 import * as slo from "./slo";
 import * as time from "./time";
+import * as active from "./active";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -53,6 +54,7 @@ export async function getDictionary() {
     users: users[l],
     slo: slo[l],
     time: time[l],
+    active: active[l],
   };
 }
 
