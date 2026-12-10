@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import FitPanel from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
+import { currentAccount } from "@/lib/auth/current-user";
 import { alertSearch, parseAlertParams, RULES } from "@/lib/alert-history";
 import { ensureAlertTables, FOREVER, loadRuleRows, MUTES, servicesSeenSql, type RuleError, type RuleRow } from "@/lib/alert-rules";
 import { DEFAULT_RULES } from "@/lib/alerts";
@@ -58,15 +59,20 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts/s
         })}
       </Suspense>
       <Suspense fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
-        <RuleTable locale={locale} t={t} />
+        <RuleTable locale={locale} t={t} readOnly={dict.users.readOnly} />
       </Suspense>
     </div>
   );
 }
 
-async function RuleTable({ locale, t }: { locale: Locale; t: T }) {
+async function RuleTable({ locale, t, readOnly }: { locale: Locale; t: T; readOnly: string }) {
   await ensureAlertTables();
-  const [rows, seen] = await Promise.all([loadRuleRows(), serviceSource(86400).then((src) => query<{ service: string }>(servicesSeenSql(src)))]);
+  const [rows, seen, account] = await Promise.all([
+    loadRuleRows(),
+    serviceSource(86400).then((src) => query<{ service: string }>(servicesSeenSql(src))),
+    currentAccount(),
+  ]);
+  const admin = account?.role === "admin"; // saveAlertRule checks again: this only shapes the form
   const byService = new Map(rows.map((r) => [r.service, r]));
   const services = [...new Set([...seen.map((s) => s.service), ...byService.keys()])].sort();
   if (!services.length) return <p className="py-8 text-center text-sm opacity-60">{t.noServices}</p>;
@@ -79,9 +85,11 @@ async function RuleTable({ locale, t }: { locale: Locale; t: T }) {
   const on = (r: (typeof RULES)[number]) => t.set.on.replace("{rule}", t.rules[r]);
 
   return (
-    <FitPanel className="fit:flex-1">
+    <FitPanel className="fit:flex-1" label={admin ? undefined : t.settingsTitle}>
       <p className="mb-2 text-xs opacity-60">{t.servicesNote}</p>
-      <div className="overflow-x-auto fit:overflow-visible">
+      {!admin && <p className="mb-2 text-sm font-medium text-amber-700 dark:text-amber-400">{readOnly}</p>}
+      {/* Viewers: a disabled fieldset turns off every input inside, including the ones bound to a row's form. */}
+      <fieldset disabled={!admin} className="min-w-0 overflow-x-auto fit:overflow-visible">
         <table className="w-full text-sm">
           <thead className="bg-background fit:sticky fit:top-0 fit:z-10">
             <tr className="bg-black/5 dark:bg-white/5">
@@ -143,20 +151,22 @@ async function RuleTable({ locale, t }: { locale: Locale; t: T }) {
                     {r && t.by.replace("{t}", abs.format(r.updated)).replace("{user}", r.updatedBy)}
                   </td>
                   <td className={td}>
-                    <form id={id} action={saveAlertRule}>
-                      <input type="hidden" name="locale" value={locale} />
-                      <input type="hidden" name="service" value={service} />
-                      <button type="submit" className="rounded bg-foreground px-3 py-1 font-medium text-background hover:opacity-90">
-                        {t.set.save}
-                      </button>
-                    </form>
+                    {admin && (
+                      <form id={id} action={saveAlertRule}>
+                        <input type="hidden" name="locale" value={locale} />
+                        <input type="hidden" name="service" value={service} />
+                        <button type="submit" className="rounded bg-foreground px-3 py-1 font-medium text-background hover:opacity-90">
+                          {t.set.save}
+                        </button>
+                      </form>
+                    )}
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </fieldset>
     </FitPanel>
   );
 }

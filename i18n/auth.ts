@@ -10,6 +10,8 @@ export const en = {
   unavailable: "Sign-in is unavailable right now. Ask the administrator to check the server log.",
   signedInAs: "Signed in as {user}",
   logout: "Sign out",
+  account: "Account",
+  users: "Users",
 };
 
 export const ko: typeof en = {
@@ -24,4 +26,6 @@ export const ko: typeof en = {
   unavailable: "지금은 로그인할 수 없습니다. 관리자에게 서버 로그 확인을 요청하세요.",
   signedInAs: "{user}(으)로 로그인됨",
   logout: "로그아웃",
+  account: "내 계정",
+  users: "사용자 관리",
 };

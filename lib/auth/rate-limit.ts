@@ -59,6 +59,9 @@ export const loginLimits = {
   },
 };
 
+/** Wrong current passwords on the change-password form, per signed-in user (a stolen session must not become a password oracle). */
+export const passwordChangeLimits = new FailureLimiter(5, WINDOW);
+
 /**
  * TRUST_PROXY=1: the rightmost X-Forwarded-For entry, i.e. the one your reverse proxy appended.
  * Otherwise the first entry: Next.js fills the header from the socket address, but only when the client

@@ -1,6 +1,8 @@
-// `pnpm user:add <name>` / `pnpm user:passwd <name>` / `pnpm user:disable <name>`.
+// `pnpm user:add <name> [--role admin|viewer]` / `pnpm user:passwd <name>` / `pnpm user:disable <name>` / `pnpm user:role <name> admin|viewer`.
+// The CLI is the recovery path, so it skips the web page's self and last-admin rules.
 // The password is read from a hidden prompt, or from the first line of stdin when it is not a TTY (never argv).
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../lib/auth/password.ts";
+import { parseRole, type Role } from "../lib/auth/roles.ts";
 import { USERNAME_RE } from "../lib/auth/session.ts";
 import { ensureTable, findUser, normalizeUsername, saveUser } from "../lib/auth/users.ts";
 
@@ -53,10 +55,20 @@ async function readPassword(): Promise<string> {
   return first;
 }
 
-const [cmd, rawName] = process.argv.slice(2);
+const [cmd, rawName, ...rest] = process.argv.slice(2);
 const username = normalizeUsername(rawName ?? "");
-if (!["add", "passwd", "disable"].includes(cmd) || !USERNAME_RE.test(username)) {
-  fail("Usage: pnpm user:add|user:passwd|user:disable <username>  (3-64 chars: a-z 0-9 . _ -)");
+// add: `--role admin|viewer` (default viewer); role: the role as the next argument; passwd/disable: nothing more.
+let role: Role | null = null;
+let argsOk = rest.length === 0;
+if (cmd === "role") {
+  role = parseRole(rest[0]);
+  argsOk = rest.length === 1 && !!role;
+} else if (cmd === "add") {
+  role = rest.length ? (rest[0] === "--role" ? parseRole(rest[1]) : null) : "viewer";
+  argsOk = (rest.length === 0 || rest.length === 2) && !!role;
+}
+if (!["add", "passwd", "disable", "role"].includes(cmd) || !USERNAME_RE.test(username) || !argsOk) {
+  fail("Usage: pnpm user:add <username> [--role admin|viewer] | user:passwd|user:disable <username> | user:role <username> admin|viewer  (username: 3-64 chars: a-z 0-9 . _ -)");
 }
 
 await ensureTable();
@@ -65,12 +77,15 @@ if (cmd === "add" && existing) fail(`User "${username}" already exists. Use pnpm
 if (cmd !== "add" && !existing) fail(`User "${username}" does not exist.`);
 
 if (cmd === "disable") {
-  await saveUser(username, existing!.password_hash, true);
-  console.log(`Disabled "${username}". Sessions already issued stay valid until they expire (up to 12h).`);
+  await saveUser(username, existing!.password_hash, true, existing!.role);
+  console.log(`Disabled "${username}". Open sessions end on their next request.`);
+} else if (cmd === "role") {
+  await saveUser(username, existing!.password_hash, !!existing!.disabled, role!);
+  console.log(`"${username}" is now ${role}.`);
 } else {
   const password = await readPassword();
   if (password.length < MIN_PASSWORD_LENGTH) fail(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   // passwd re-enables a disabled user: setting a new password is the way back in.
-  await saveUser(username, await hashPassword(password));
-  console.log(cmd === "add" ? `Created "${username}".` : `Changed the password of "${username}".`);
+  await saveUser(username, await hashPassword(password), false, existing?.role ?? role!);
+  console.log(cmd === "add" ? `Created "${username}" (${role}).` : `Changed the password of "${username}".`);
 }

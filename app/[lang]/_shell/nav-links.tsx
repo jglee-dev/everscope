@@ -14,7 +14,9 @@ export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
   const scope = currentScope(pathname, useSearchParams());
   const section = SECTIONS.find((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
-  const active: Key = section ?? "dashboard";
+  // Pages reached from the user menu (account, settings) highlight nothing; service pages belong to the dashboard.
+  const offNav = ["account", "settings"].some((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
+  const active: Key | undefined = section ?? (offNav ? undefined : "dashboard");
   // Service, trace and error-group pages highlight their parent section but are not that page itself.
   const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
   const hrefs = { traces: scopedHref(locale, "traces", scope), endpoints: scopedHref(locale, "endpoints", scope), errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope), alerts: scopedHref(locale, "alerts", scope) };
