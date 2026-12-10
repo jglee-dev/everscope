@@ -66,7 +66,7 @@ export default async function RootLayout({ children }: LayoutProps<"/[lang]">) {
                 <Suspense fallback={<LocalePicker locale={locale} label={common.language} names={common.localeNames} />}>
                   <LocaleSwitcher locale={locale} label={common.language} names={common.localeNames} />
                 </Suspense>
-                <Suspense fallback={<UserMenuView locale={locale} t={auth} user={null} />}>
+                <Suspense fallback={<UserMenuView locale={locale} t={auth} account={null} />}>
                   <UserMenu locale={locale} t={auth} />
                 </Suspense>
               </div>

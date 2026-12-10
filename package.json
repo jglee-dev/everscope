@@ -12,6 +12,7 @@
     "user:add": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts add",
     "user:passwd": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts passwd",
     "user:disable": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts disable",
+    "user:role": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts role",
     "db:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/db-migrate.ts",
     "samples": "docker compose up -d --build --remove-orphans",
     "samples:down": "docker compose down",

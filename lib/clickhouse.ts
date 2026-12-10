@@ -16,8 +16,8 @@ export function encodeParam(v: Param): string {
  * Run a SELECT and return rows. Pass user input only through `params`,
  * referenced in SQL as {name:Type} — ClickHouse binds them server-side.
  */
-export async function query<T>(sql: string, params: Record<string, Param> = {}): Promise<T[]> {
-  return ((await (await post(sql, params)).json()) as { data: T[] }).data;
+export async function query<T>(sql: string, params: Record<string, Param> = {}, opts: { timeoutMs?: number } = {}): Promise<T[]> {
+  return ((await (await post(sql, params, opts)).json()) as { data: T[] }).data;
 }
 
 /**
