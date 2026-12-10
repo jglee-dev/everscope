@@ -94,6 +94,13 @@ export const CallsIcon = (p: Props) => (
   </Svg>
 );
 
+/** Active service: an hourglass (requests still running). */
+export const ActiveIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9" />
+  </Svg>
+);
+
 /** Trace search: a magnifying glass. */
 export const TracesIcon = (p: Props) => (
   <Svg {...p}>

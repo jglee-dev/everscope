@@ -103,6 +103,31 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME,service.version=$APP_VERS
 
 롤업 테이블에는 버전 컬럼이 없어 원본 스팬(최대 72시간)으로 계산합니다. 7일 범위를 골라도 최근 72시간만 비교합니다.
 
+## 액티브 서비스
+
+지금 처리 중인 요청과 그 요청이 어디서 멈춰 있는지(스택)를 보는 화면입니다(제니퍼의 액티브 서비스). OTel은 스팬이 끝나야 내보내므로
+진행 중인 요청은 보이지 않습니다. 그래서 JVM 에이전트 확장([samples/otel-active-extension](samples/otel-active-extension/))이
+루트(또는 원격 부모) SERVER 스팬의 시작·종료를 추적하고, 주기마다 진행 중인 요청 하나당 로그 레코드 하나(Body `everscope.active`,
+속성 `span_name`, `trace_id`, `span_id`, `elapsed_ms`, `thread_name`, `thread_state`, `stack`, `total`)를 OTLP로 보냅니다.
+한 스냅숏의 레코드는 같은 Timestamp를 갖고, 처리 중인 요청이 없으면 `total=0`인 레코드 하나만 보냅니다.
+화면은 인스턴스별 최근 15초 안의 최신 스냅숏만 읽어 5초마다 갱신합니다. 데모 수준 구현입니다.
+
+내 JVM 서비스에 붙이기 (확장은 Java agent v2.34.0 기준, 빌드: `cd samples/otel-active-extension && gradle jar` → `build/libs/active.jar`):
+
+```bash
+EVERSCOPE_ACTIVE_INTERVAL=5 EVERSCOPE_ACTIVE_MIN_MS=0 \
+  java -javaagent:opentelemetry-javaagent.jar -Dotel.javaagent.extensions=/path/active.jar -jar app.jar
+```
+
+- `EVERSCOPE_ACTIVE_INTERVAL` (`-Deverscope.active.interval`): 스냅숏 주기, 초 (기본 5). 15초를 넘기면 화면에서 빠집니다.
+- `EVERSCOPE_ACTIVE_MIN_MS` (`-Deverscope.active.min.ms`): 이보다 오래된 요청만 보고 (기본 0 = 전부)
+- 로그 내보내기(`OTEL_LOGS_EXPORTER`, 에이전트 기본 `otlp`)가 켜져 있어야 합니다.
+
+오버헤드: 요청 스레드는 시작·종료 때 맵 put/remove만 합니다. 나머지는 데몬 스레드 하나가 주기마다 처리하며, 스냅숏당 오래된 순 최대 200건,
+스택(상위 15프레임)은 1초 이상 된 요청만 뜹니다(스택 덤프는 대상 스레드를 잠깐 세웁니다). 끝나지 않은 채 10분이 지난 항목은 버립니다.
+레코드는 일반 로그로 저장되므로 로그 화면에도 보이고, 인스턴스·주기마다 최대 200건씩 저장량이 늡니다.
+node-api 등 JVM이 아닌 서비스는 보고하지 않습니다. 샘플에서는 loadgen이 kotlin-api의 `/reports`(1~10초)를 계속 호출합니다.
+
 ## Teams 알림
 
 장애가 나면 대시보드를 보고 있지 않아도 Teams 채널로 카드가 옵니다. `TEAMS_WEBHOOK_URL`이 있을 때만 켜집니다.
@@ -190,6 +215,7 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `scripts/users.ts` — `pnpm user:*` CLI
 - `lib/rollups.ts`, `scripts/db-migrate.ts` — 1분 집계 테이블 (스키마·백필 / 원본·롤업 선택)
 - `lib/slo.ts` — SLO 테이블(`everscope_slos`)·에러 버짓/소진율 계산. 가용성은 요청 단위(롤업 calls/errors), 지연은 분 단위(1분 p99 ≤ 기준이면 좋은 분: 롤업 t-digest로는 "기준 이하 요청 수"를 셀 수 없음. 나쁜 1분 하나로 호출되지 않도록 지연 목표는 99.5%까지)
+- `lib/active.ts`, `samples/otel-active-extension/` — 액티브 서비스 (스냅숏 조회·구간 / 진행 중 요청을 로그로 보내는 Java agent 확장)
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
 
 환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림), 인증은 [인증](#인증) 참고)

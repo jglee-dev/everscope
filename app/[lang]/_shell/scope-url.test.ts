@@ -66,6 +66,11 @@ test("alerts keep range and rule; the settings page goes back to the alert list"
   assert.equal(scopedHref("ko", "alerts", { service: "a", instances: ["a-1"] }), "/ko/alerts?service=a&instance=a-1");
 });
 
+test("active service takes the scope as a query but no time window", () => {
+  assert.equal(scopeHref("/ko/active", sp("service=a&instance=a-1"), { service: "b" }), "/ko/active?service=b");
+  assert.equal(scopedHref("ko", "active", { service: "a", instances: ["a-1"] }, sp("from=1796000000&to=1796001800")), "/ko/active?service=a&instance=a-1");
+});
+
 test("an absolute time window (from/to) survives scope changes and sidebar links to windowed pages", () => {
   const w = "from=1796000000&to=1796001800";
   assert.equal(scopeHref("/ko/services/a", sp(`range=1h&${w}&instance=a-1`), { service: "b" }), `/ko/services/b?range=1h&${w}`);

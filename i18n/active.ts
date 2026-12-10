@@ -1,0 +1,56 @@
+// Strings for the active service page. Keep en and ko in the same shape.
+export const en = {
+  title: "Active service",
+  note: "Requests in flight right now (latest snapshot per instance, refreshed every 5 s)",
+  buckets: "By elapsed time",
+  bucketLabels: { "0-1s": "0-1 s", "1-3s": "1-3 s", "3-8s": "3-8 s", "8s+": "8 s+" },
+  instances: "By instance",
+  requests: "Active requests",
+  cols: {
+    service: "Service",
+    instance: "Instance",
+    active: "Active",
+    snapshot: "Snapshot",
+    endpoint: "Endpoint",
+    elapsed: "Elapsed",
+    thread: "Thread",
+    state: "State",
+  },
+  notShown: "{n} more not reported (threshold or the 200 per snapshot cap)",
+  stack: "Stack trace (top frames)",
+  noStack: "Stack traces are captured for requests running 1 s or longer.",
+  traceHint: "View trace (after the request ends)",
+  endpointHint: "Endpoint detail",
+  idle: "No requests in flight.",
+  empty: "No active service data in the last 15 seconds.",
+  emptyHint:
+    "Only JVM services running the OpenTelemetry Java agent with the everscope extension (-Dotel.javaagent.extensions=active.jar) report in-flight requests; node-api and other runtimes do not. See README, Active service.",
+};
+
+export const ko: typeof en = {
+  title: "액티브 서비스",
+  note: "지금 처리 중인 요청 (인스턴스별 최신 스냅숏, 5초마다 갱신)",
+  buckets: "경과 시간별",
+  bucketLabels: { "0-1s": "0~1초", "1-3s": "1~3초", "3-8s": "3~8초", "8s+": "8초 이상" },
+  instances: "인스턴스별",
+  requests: "처리 중인 요청",
+  cols: {
+    service: "서비스",
+    instance: "인스턴스",
+    active: "액티브",
+    snapshot: "스냅숏",
+    endpoint: "엔드포인트",
+    elapsed: "경과 시간",
+    thread: "스레드",
+    state: "상태",
+  },
+  notShown: "{n}건은 보고되지 않음 (임계값 또는 스냅숏당 200건 제한)",
+  stack: "스택 트레이스 (상위 프레임)",
+  noStack: "스택 트레이스는 1초 이상 실행 중인 요청만 수집합니다.",
+  traceHint: "트레이스 보기 (요청이 끝난 뒤)",
+  endpointHint: "엔드포인트 상세",
+  idle: "처리 중인 요청이 없습니다.",
+  empty: "최근 15초 동안 액티브 서비스 데이터가 없습니다.",
+  emptyHint:
+    "everscope 확장(-Dotel.javaagent.extensions=active.jar)을 붙인 OpenTelemetry Java 에이전트로 실행한 JVM 서비스만 처리 중인 요청을 보고합니다. node-api 등 다른 런타임은 보고하지 않습니다. README의 \"액티브 서비스\"를 참고하세요.",
+};

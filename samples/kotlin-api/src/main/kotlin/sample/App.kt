@@ -37,4 +37,12 @@ class OrderController(private val jdbc: JdbcTemplate) {
         log.info("order {} served product={}", id, row["NAME"])
         return row
     }
+
+    // Report generation: 1-10 s, so the active service screen always has requests in flight (called by loadgen).
+    @GetMapping("/reports")
+    fun report(): Map<String, Any?> {
+        val delay = Random.nextLong(1000, 10_000)
+        Thread.sleep(delay)
+        return mapOf("tookMs" to delay)
+    }
 }
