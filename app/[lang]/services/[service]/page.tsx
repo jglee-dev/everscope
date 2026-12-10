@@ -15,6 +15,8 @@ import RuntimeMetrics from "./runtime-metrics";
 import RecentLogs from "./recent-logs";
 import Instances from "./instances";
 import Versions from "./versions";
+import { limitsFor } from "../../_dashboard/instances";
+import { loadRules } from "../../_dashboard/overview";
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
   const [{ service }, { common }] = await Promise.all([params, getDictionary()]);
@@ -242,6 +244,7 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
      GROUP BY ServiceName, SpanName ORDER BY n DESC LIMIT 50`,
     { service, seconds, ...scope.params },
   );
+  const high = limitsFor(await loadRules(), service).errorPct / 100;
   const int = new Intl.NumberFormat(locale);
   const ms = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
@@ -276,9 +279,9 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
                   <td className={td}>{ms.format(r.avg)}</td>
                   <td className={td}>{ms.format(r.p95)}</td>
                   <td className={td}>{ms.format(r.max)}</td>
-                  <td className={`${td} ${r.errorRate > 0.05 ? "text-red-600 dark:text-red-400 font-semibold" : ""}`}>
+                  <td className={`${td} ${r.errorRate >= high ? "text-red-600 dark:text-red-400 font-semibold" : ""}`}>
                     {pct.format(r.errorRate)}
-                    {r.errorRate > 0.05 && (
+                    {r.errorRate >= high && (
                       <span className="ml-2 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
                         {t.highErrors}
                       </span>

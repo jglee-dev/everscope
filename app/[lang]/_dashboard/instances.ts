@@ -5,20 +5,25 @@ export type Status = "normal" | "warning" | "critical";
 export type InstanceStatus = Status | "noData";
 export type InstanceRow = { service: string; id: string; n: number; e: number; p95: number; ago: number };
 
-/** Critical thresholds; exported so alert cards can state the rule they crossed. */
+/** Default critical thresholds (alert-rule overrides replace them per service). */
 export const CRITICAL = { errorPct: 5, p95: 2000 };
+export type Thresholds = typeof CRITICAL;
 
-export function status(errorPct: number, p95: number): Status {
-  if (errorPct >= CRITICAL.errorPct || p95 >= CRITICAL.p95) return "critical";
-  if (errorPct >= 1 || p95 >= 1000) return "warning";
+/** A service's critical thresholds: its alert-rule override (muted or not: colours show health, not paging) or the default. */
+export const limitsFor = (rules: Map<string, Thresholds>, service: string): Thresholds => rules.get(service) ?? CRITICAL;
+
+// Warning scales with the limits (1% / 1000 ms for the defaults), so a raised override does not leave a service amber.
+export function status(errorPct: number, p95: number, limits: Thresholds = CRITICAL): Status {
+  if (errorPct >= limits.errorPct || p95 >= limits.p95) return "critical";
+  if (errorPct >= limits.errorPct / 5 || p95 >= limits.p95 / 2) return "warning";
   return "normal";
 }
 
 export const RANK: Record<InstanceStatus, number> = { critical: 0, warning: 1, normal: 2, noData: 3 };
 
-export function instanceStatus(r: InstanceRow): InstanceStatus {
+export function instanceStatus(r: InstanceRow, limits: Thresholds = CRITICAL): InstanceStatus {
   if (r.ago > INSTANCE_STALE_SEC) return "noData";
-  return status(r.n ? (r.e * 100) / r.n : 0, r.p95);
+  return status(r.n ? (r.e * 100) / r.n : 0, r.p95, limits);
 }
 
 /**

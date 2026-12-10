@@ -5,7 +5,7 @@ import AutoRefresh from "@/components/auto-refresh";
 import { query } from "@/lib/clickhouse";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
-import { loadInstances } from "../_dashboard/overview";
+import { loadInstances, loadRules } from "../_dashboard/overview";
 import { buildGraph, parseRange, RANGES, type DbRow, type EdgeRow, type LostRow, type Range } from "./graph";
 import TopologyMap from "./map";
 
@@ -57,7 +57,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/topology
 async function Topology({ range, locale, t }: { range: Range; locale: Locale; t: Dictionary["topology"] }) {
   const seconds = RANGES[range];
   // Windows lag 10s like the dashboard: spans arrive only after they finish.
-  const [rows, dbRows, lost, instances] = await Promise.all([
+  const [rows, dbRows, lost, instances, rules] = await Promise.all([
     // Callee-side edge stats: each Server span joined to its parent span (any kind, usually the caller's Client span).
     // No parent in the window = an entry call (source ''). The parent side gets 60s extra since a parent starts before
     // its child; only parent ids the callees reference are kept, so the join stays small (~40ms at 1h on the sample).
@@ -102,8 +102,9 @@ async function Topology({ range, locale, t }: { range: Range; locale: Locale; t:
       { s: seconds },
     ),
     loadInstances(seconds),
+    loadRules(),
   ]);
-  const { nodes, edges } = buildGraph(rows, dbRows, instances, seconds, lost);
+  const { nodes, edges } = buildGraph(rows, dbRows, instances, seconds, lost, rules);
   if (nodes.length === 0) return <p className="py-8 text-center text-sm opacity-60">{t.noData}</p>;
   return <TopologyMap nodes={nodes} edges={edges} locale={locale} t={t} />;
 }

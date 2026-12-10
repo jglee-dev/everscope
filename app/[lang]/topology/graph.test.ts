@@ -47,6 +47,20 @@ test("buildGraph: external, service and db edges; self-calls dropped; statuses",
   assert.equal(g.nodes[2].instances.length, 0);
 });
 
+test("buildGraph: a service's own thresholds grade its node, instances and incoming edges", () => {
+  const rows = [
+    { source: "a", target: "slow", total: 0, n: 100, e: 0, p95: 2500 },
+    { source: "", target: "slow", total: 1, n: 100, e: 0, p95: 2500 },
+  ];
+  const insts = [{ service: "slow", id: "s1", n: 100, e: 0, p95: 2500, ago: 1 }];
+  const g = buildGraph(rows, [], insts, 300, [], new Map([["slow", { errorPct: 5, p95: 5000 }]]));
+  const slow = g.nodes.find((n) => n.id === "svc:slow")!;
+  assert.equal(slow.status, "warning");
+  assert.equal(slow.instances[0].status, "warning");
+  assert.equal(g.edges[0].status, "warning");
+  assert.equal(buildGraph(rows, [], insts, 300).edges[0].status, "critical");
+});
+
 test("culprit ignores healthy and stale instances", () => {
   assert.equal(culprit([{ id: "a", status: "normal", err: 0, p95: 1 }]), undefined);
   assert.equal(culprit([{ id: "a", status: "noData", err: 0, p95: 1 }]), undefined);
