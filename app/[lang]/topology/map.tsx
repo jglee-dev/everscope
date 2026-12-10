@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import Link from "next/link";
+import FitPanel from "@/components/fit-panel";
 import type { Dictionary } from "@/i18n/dictionary";
 import type { Status } from "../_dashboard/instances";
 import { culprit, layout, type Edge, type Node } from "./graph";
@@ -112,7 +113,7 @@ export default function TopologyMap({ nodes, edges, locale, t }: Props) {
   const ordered = [...edges].sort((a, b) => Number(edgeKey(a) === sel) - Number(edgeKey(b) === sel));
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 fit:min-h-0 fit:flex-1">
       <ul aria-label={t.legend.label} className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-black/70 dark:text-white/70">
         <li className="flex items-center gap-1.5">
           <svg viewBox="0 0 28 10" className="h-2.5 w-7" aria-hidden>
@@ -135,7 +136,8 @@ export default function TopologyMap({ nodes, edges, locale, t }: Props) {
         </li>
       </ul>
 
-      <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
+      {/* A tall graph scrolls inside its box so the tables below keep their share of the column. */}
+      <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10 fit:max-h-[60%] fit:shrink-0 fit:overflow-auto">
         <svg
           viewBox={`0 0 ${width} ${H}`}
           role="img"
@@ -242,73 +244,75 @@ export default function TopologyMap({ nodes, edges, locale, t }: Props) {
 
       <Details sel={sel} byId={byId} edges={edges} name={name} locale={locale} t={t} fmt={{ tps, ms, pct }} />
 
-      {edges.length > 0 && (
+      <FitPanel className="flex flex-col gap-3 fit:min-h-24 fit:flex-1">
+        {edges.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <caption className="mb-1 text-left text-sm font-semibold">{t.edges}</caption>
+              <thead className="text-xs text-black/60 dark:text-white/60">
+                <tr className="border-b border-black/10 dark:border-white/10">
+                  <th className="px-2 py-1 text-left font-medium">{t.link}</th>
+                  <th className="px-2 py-1 text-left font-medium">{t.state}</th>
+                  <th className="px-2 py-1 text-right font-medium">{t.tps}</th>
+                  <th className="px-2 py-1 text-right font-medium">{t.errorRate}</th>
+                  <th className="px-2 py-1 text-right font-medium">{t.p95}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {edges.map((e) => {
+                  const on = edgeKey(e) === sel;
+                  return (
+                    <tr key={edgeKey(e)} className={`border-b border-black/5 dark:border-white/5 ${on ? "bg-blue-500/10" : ""}`}>
+                      <td className="px-2 py-1">
+                        <button type="button" aria-pressed={on} onClick={() => setPicked(edgeKey(e))} className="text-left hover:underline">
+                          {`${name(byId.get(e.from)!)} → ${name(byId.get(e.to)!)}`}
+                        </button>
+                      </td>
+                      <td className="px-2 py-1">
+                        <StatusBadge status={e.status} t={t} />
+                      </td>
+                      <td className="px-2 py-1 text-right tabular-nums">{tps(e.tps)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{pct(e.err)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{ms(e.p95)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <caption className="mb-1 text-left text-sm font-semibold">{t.edges}</caption>
+            <caption className="mb-1 text-left text-sm font-semibold">{t.services}</caption>
             <thead className="text-xs text-black/60 dark:text-white/60">
               <tr className="border-b border-black/10 dark:border-white/10">
-                <th className="px-2 py-1 text-left font-medium">{t.link}</th>
+                <th className="px-2 py-1 text-left font-medium">{t.service}</th>
                 <th className="px-2 py-1 text-left font-medium">{t.state}</th>
-                <th className="px-2 py-1 text-right font-medium">{t.tps}</th>
-                <th className="px-2 py-1 text-right font-medium">{t.errorRate}</th>
-                <th className="px-2 py-1 text-right font-medium">{t.p95}</th>
+                <th className="px-2 py-1 text-left font-medium">{t.instances}</th>
               </tr>
             </thead>
             <tbody>
-              {edges.map((e) => {
-                const on = edgeKey(e) === sel;
+              {services.map((n) => {
+                const on = n.id === sel;
                 return (
-                  <tr key={edgeKey(e)} className={`border-b border-black/5 dark:border-white/5 ${on ? "bg-blue-500/10" : ""}`}>
+                  <tr key={n.id} className={`border-b border-black/5 dark:border-white/5 ${on ? "bg-blue-500/10" : ""}`}>
                     <td className="px-2 py-1">
-                      <button type="button" aria-pressed={on} onClick={() => setPicked(edgeKey(e))} className="text-left hover:underline">
-                        {`${name(byId.get(e.from)!)} → ${name(byId.get(e.to)!)}`}
+                      <button type="button" aria-pressed={on} onClick={() => setPicked(n.id)} className="text-left hover:underline">
+                        {n.name}
                       </button>
                     </td>
                     <td className="px-2 py-1">
-                      <StatusBadge status={e.status} t={t} />
+                      <StatusBadge status={n.status} t={t} />
                     </td>
-                    <td className="px-2 py-1 text-right tabular-nums">{tps(e.tps)}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{pct(e.err)}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{ms(e.p95)}</td>
+                    <td className="px-2 py-1 text-xs">{n.instances.map((i) => `${i.id} ${t.status[i.status]}`).join(", ")}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-      )}
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <caption className="mb-1 text-left text-sm font-semibold">{t.services}</caption>
-          <thead className="text-xs text-black/60 dark:text-white/60">
-            <tr className="border-b border-black/10 dark:border-white/10">
-              <th className="px-2 py-1 text-left font-medium">{t.service}</th>
-              <th className="px-2 py-1 text-left font-medium">{t.state}</th>
-              <th className="px-2 py-1 text-left font-medium">{t.instances}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {services.map((n) => {
-              const on = n.id === sel;
-              return (
-                <tr key={n.id} className={`border-b border-black/5 dark:border-white/5 ${on ? "bg-blue-500/10" : ""}`}>
-                  <td className="px-2 py-1">
-                    <button type="button" aria-pressed={on} onClick={() => setPicked(n.id)} className="text-left hover:underline">
-                      {n.name}
-                    </button>
-                  </td>
-                  <td className="px-2 py-1">
-                    <StatusBadge status={n.status} t={t} />
-                  </td>
-                  <td className="px-2 py-1 text-xs">{n.instances.map((i) => `${i.id} ${t.status[i.status]}`).join(", ")}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      </FitPanel>
     </div>
   );
 }
