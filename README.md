@@ -54,6 +54,21 @@ docker compose exec clickhouse clickhouse-client --user otel --password otel -d 
   -q "SELECT ServiceName, count() FROM otel_traces GROUP BY ServiceName"
 ```
 
+### E2E 스모크 테스트
+
+Playwright(Chromium)로 모든 화면을 손으로 확인하던 방식 그대로 엽니다. 로컬에서는 이미 떠 있는 서버(`pnpm dev`)와 샘플 스택을 대상으로 돌립니다.
+
+```bash
+pnpm exec playwright install chromium   # 처음 한 번
+pnpm e2e                                # 기본 http://localhost:3000, 다른 주소는 E2E_BASE_URL=...
+```
+
+- 화면 목록(`e2e/pages.spec.ts`의 `PAGES`)을 `/ko`·`/en` 둘 다, 1440x900과 1280x800(한 화면 레이아웃의 최소 크기) 관리자로 엽니다: 응답 OK·로그인으로 리다이렉트 없음, 페이지 에러·콘솔 에러 없음, 로딩 스켈레톤이 사라진 뒤 실패 문구(`데이터를 불러오지 못했습니다` 등) 없음, 한 화면에 맞음(문서 스크롤 없음), `/en`에 한글 없음(언어 선택의 `한국어` 제외).
+- 트레이스·엔드포인트·에러·SQL/HTTP 호출 목록의 첫 행 상세 화면, 최근 30분 절대 기간(`from`/`to`)과 서비스 7일(롤업) 화면도 같은 검사를 합니다. 목록이 비어 있으면 상세 테스트는 건너뜁니다(skip).
+- 뷰어로는 일반 화면이 열리는지, 사용자 관리·알림 설정·SLO의 관리자 전용 폼/버튼과 사용자 관리 링크가 보이지 않고 읽기 전용 안내가 나오는지 확인합니다.
+- 시작할 때 `.env`의 ClickHouse 설정으로 임시 사용자 두 명(`e2e-admin-<랜덤>`, `e2e-viewer-<랜덤>`, 랜덤 비밀번호)을 만들어 로그인 화면으로 로그인하고, 끝나면 그 두 명만 지웁니다.
+- CI(`.github/workflows/ci.yml`의 `e2e` job)는 샘플 스택을 띄우고 `pnpm build` 후 `pnpm start`로 돌립니다. 실패하면 `playwright-report`가 artifact로 올라갑니다.
+
 ## 내 서비스 연결하기
 
 모두 Collector의 OTLP 엔드포인트(`http://<collector>:4318`)로 보내면 됩니다.

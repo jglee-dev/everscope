@@ -30,8 +30,9 @@ export default function Waterfall({ spans, services, totalNs, logs, logLimit, st
 
   return (
     // Detail spans both rows on lg; the 1fr second row absorbs its extra height, so a tall detail never pushes the logs down.
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr] items-start">
-      <section className="rounded-lg border border-black/10 dark:border-white/10 min-w-0">
+    // Fit screens: the span list takes up to 60% of the height, and each panel scrolls inside its grid cell (relative: keeps sr-only text inside the scroller).
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr] items-start fit:min-h-0 fit:flex-1 fit:grid-rows-[fit-content(60%)_minmax(0,1fr)] fit:gap-3">
+      <section className="rounded-lg border border-black/10 dark:border-white/10 min-w-0 fit:relative fit:max-h-full fit:overflow-auto">
         <h2 className="px-3 py-2 text-sm font-medium border-b border-black/10 dark:border-white/10">{t.waterfall}</h2>
         <ul>
           {spans.map((s) => {
@@ -80,14 +81,14 @@ export default function Waterfall({ spans, services, totalNs, logs, logLimit, st
           })}
         </ul>
       </section>
-      <section className="rounded-lg border border-black/10 dark:border-white/10 p-3 text-sm min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <section className="rounded-lg border border-black/10 dark:border-white/10 p-3 text-sm min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 fit:max-h-full fit:overflow-auto">
         {selected ? (
           <SpanDetail span={selected} t={t} locale={locale} ms={ms} />
         ) : (
           <p className="opacity-60">{t.selectSpan}</p>
         )}
       </section>
-      <div className="min-w-0 lg:col-start-1">
+      <div className="min-w-0 lg:col-start-1 fit:relative fit:max-h-full fit:overflow-auto">
         <TraceLogs
           logs={logs}
           logLimit={logLimit}

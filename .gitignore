@@ -44,3 +44,8 @@ next-env.d.ts
 samples/**/node_modules
 samples/**/build
 samples/**/.gradle
+
+# playwright
+/test-results/
+/playwright-report/
+/e2e/.auth/

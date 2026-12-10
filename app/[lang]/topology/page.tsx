@@ -18,7 +18,8 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/topology
   const [locale, dict] = await Promise.all([getLocale(), getDictionary()]);
   const t = dict.topology;
   return (
-    <div className="flex flex-col gap-4">
+    // PC screens (the `fit` variant): legend, map and the selection card on top, the edge and service tables scroll inside their panel.
+    <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
       <AutoRefresh seconds={10} />
       <Suspense fallback={<h1 className="text-xl font-semibold">{t.title}</h1>}>
         {searchParams.then((sp) => {
