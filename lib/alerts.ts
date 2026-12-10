@@ -3,11 +3,14 @@
 import { CRITICAL, type Thresholds } from "../app/[lang]/_dashboard/instances.ts";
 import { INSTANCE_STALE_SEC } from "./scope.ts";
 import * as dict from "../i18n/alerts.ts";
+import type { sloBurns } from "./slo.ts";
 
-export type Rule = "service_critical" | "instance_down";
+export type Rule = "service_critical" | "instance_down" | "slo_burn";
 export type ServiceRow = { service: string; n: number; e: number; p95: number };
 /** `ago` = seconds since its last data, `since` = seconds since its first data in the 15-minute window. */
 export type InstanceRow = { service: string; instance: string; ago: number; since: number };
+/** One SLO with its 1h / 5m burn rates and 5m request count (lib/slo.ts sloBurns). */
+export type SloRow = ReturnType<typeof sloBurns>[number];
 /** Latest recorded state per key; `age` = seconds since that row (from ClickHouse's clock). */
 export type Latest = { key: string; rule: Rule; service: string; instance: string; state: "firing" | "resolved"; age: number };
 
@@ -26,10 +29,16 @@ export type Alert = {
   lasted?: number;
   /** service_critical: the thresholds used for this service (shown on the card). */
   limits?: Thresholds;
+  /** slo_burn: the SLO and its burn rates now. */
+  slo?: { id: string; name: string; target: number; burn1h: number; burn5m: number };
 };
 
 /** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */
 export const MIN_SAMPLE = 20;
+// slo_burn: multi-window fast burn (Google SRE workbook, "page" tier): 1h and 5m burn rates both >= 14.4.
+// 14.4 x 1h = 2% of a 30-day budget; the 5m window makes the alert resolve soon after the burn stops.
+export const FAST_BURN = 14.4;
+export const fastBurn = (burn1h: number, burn5m: number) => burn1h >= FAST_BURN && burn5m >= FAST_BURN;
 /** A new instance that started up to this long before the old one went quiet still counts as its replacement (rolling deploys). */
 const REPLACE_SLACK_SEC = 120;
 
@@ -40,7 +49,8 @@ export const DEFAULT_RULES: RuleSettings = { ...CRITICAL, minSample: MIN_SAMPLE,
 /** Whether a rule sends alerts for a service now (`now` = unix seconds). */
 export function ruleState(c: RuleSettings, rule: Rule, now: number): "muted" | "off" | "active" {
   if (c.mutedUntil > now) return "muted";
-  return (rule === "service_critical" ? c.serviceCritical : c.instanceDown) ? "active" : "off";
+  // slo_burn has no switch of its own: it follows the service mute only.
+  return (rule === "service_critical" ? c.serviceCritical : rule === "instance_down" ? c.instanceDown : true) ? "active" : "off";
 }
 
 /** "1h 5m" / "3m 2s" / "4s" in the given strings (Teams card and the alerts page). */
@@ -51,13 +61,23 @@ export function formatDuration(sec: number, t: { hour: string; min: string; sec:
 }
 
 const keyOf = (rule: Rule, service: string, instance = "") => `${rule}|${service}|${instance}`;
+/** The SLO id of a slo_burn key (keyOf("slo_burn", service, id)). */
+export const sloIdOf = (key: string) => key.split("|").at(-1) ?? "";
 
 /**
  * Alerts to send this tick: FIRING for keys failing now that are not already firing,
  * RESOLVED for keys still firing that no longer fail. `instances` = everything seen in the last 15 minutes.
  * `settings` = per-service overrides, `now` = unix seconds (for mutes).
+ * `slos` = every SLO with its burn rates; undefined when they could not be read (open slo_burn alerts are then left alone).
  */
-export function evaluate(services: ServiceRow[], instances: InstanceRow[], latest: Latest[], settings = new Map<string, RuleSettings>(), now = Date.now() / 1000): Alert[] {
+export function evaluate(
+  services: ServiceRow[],
+  instances: InstanceRow[],
+  latest: Latest[],
+  settings = new Map<string, RuleSettings>(),
+  now = Date.now() / 1000,
+  slos?: SloRow[],
+): Alert[] {
   const cfg = (service: string) => settings.get(service) ?? DEFAULT_RULES;
   const active = (rule: Rule, service: string) => ruleState(cfg(service), rule, now) === "active";
   const failing = new Map<string, Alert>();
@@ -77,6 +97,12 @@ export function evaluate(services: ServiceRow[], instances: InstanceRow[], lates
     const replaced = instances.some((j) => j.service === i.service && j.instance !== i.instance && j.ago <= INSTANCE_STALE_SEC && j.since <= i.ago + REPLACE_SLACK_SEC);
     if (i.ago > INSTANCE_STALE_SEC && !replaced) failing.set(a.key, a);
   }
+  for (const s of slos ?? []) {
+    const slo = { id: s.id, name: s.name, target: s.target, burn1h: s.burn1h, burn5m: s.burn5m };
+    const a: Alert = { key: keyOf("slo_burn", s.service, s.id), rule: "slo_burn", state: "firing", service: s.service, instance: "", n: s.calls5m, slo };
+    current.set(a.key, a);
+    if (s.calls5m >= cfg(s.service).minSample && fastBurn(s.burn1h, s.burn5m)) failing.set(a.key, a);
+  }
 
   // A muted or disabled rule sends nothing either way: no new FIRING, and an open alert is neither resolved
   // (nothing says it recovered) nor re-sent; it stays open and resolves normally once the rule is active again.
@@ -87,6 +113,8 @@ export function evaluate(services: ServiceRow[], instances: InstanceRow[], lates
     const cur = current.get(l.key);
     // Too little or no traffic is not a recovery (an outage often cuts traffic): keep it open.
     if (l.rule === "service_critical" && (cur?.n ?? 0) < cfg(l.service).minSample) continue;
+    // SLOs unreadable this tick: unknown, keep open. A deleted SLO (no current row) resolves; a quiet one stays open.
+    if (l.rule === "slo_burn" && (!slos || (cur && (cur.n ?? 0) < cfg(l.service).minSample))) continue;
     const { key, rule, service, instance } = l;
     out.push({ ...cur, key, rule, service, instance, state: "resolved", lasted: l.age });
   }
@@ -104,7 +132,7 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
   // An instance that resolved without reporting again (aged out or replaced) is not a recovery.
   const closed = !firing && a.rule === "instance_down" && (a.ago === undefined || a.ago > INSTANCE_STALE_SEC);
   const label = firing ? t.firing : closed ? t.closed : t.resolved;
-  const title = `${test ? `[${t.test}] ` : ""}[${label}] ${t.rules[a.rule]}: ${a.service}${a.instance ? ` / ${a.instance}` : ""}`;
+  const title = `${test ? `[${t.test}] ` : ""}[${label}] ${t.rules[a.rule]}: ${a.service}${a.instance ? ` / ${a.instance}` : ""}${a.slo ? ` / ${a.slo.name}` : ""}`;
   // Service and instance names come from telemetry, so they appear only in the title, a TextRun (plain text, no markdown).
   const facts: [string, string][] = [];
   if (a.rule === "service_critical") {
@@ -113,12 +141,16 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
     }
     const lim = a.limits ?? CRITICAL;
     facts.push([t.condition, t.criticalRule.replace("{e}", String(lim.errorPct)).replace("{p}", String(lim.p95))], [t.window, t.last5m]);
+  } else if (a.rule === "slo_burn") {
+    if (a.slo) facts.push([t.burn1h, `${num.format(a.slo.burn1h)}×`], [t.burn5m, `${num.format(a.slo.burn5m)}×`], [t.target, `${a.slo.target}%`]);
+    facts.push([t.condition, t.burnRule.replace("{r}", String(FAST_BURN))]);
   } else {
     facts.push([t.lastData, a.ago === undefined ? t.noData : t.ago.replace("{d}", dur(a.ago))], [t.condition, t.staleRule.replace("{s}", String(INSTANCE_STALE_SEC))]);
   }
   if (a.lasted !== undefined) facts.push([t.lasted, dur(a.lasted)]);
 
-  const url = new URL(`${baseUrl.replace(/\/+$/, "")}/${locale}/services/${encodeURIComponent(a.service)}`);
+  const path = a.rule === "slo_burn" ? `slo/${encodeURIComponent(sloIdOf(a.key))}` : `services/${encodeURIComponent(a.service)}`;
+  const url = new URL(`${baseUrl.replace(/\/+$/, "")}/${locale}/${path}`);
   if (a.instance) url.searchParams.set("instance", a.instance);
 
   const body: object[] = [

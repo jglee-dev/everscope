@@ -5,6 +5,7 @@ import { exec, query } from "@/lib/clickhouse";
 import { INSTANCE_COL } from "@/lib/scope";
 import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, type InstanceRow, type Latest, type ServiceRow } from "@/lib/alerts";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
+import { ensureSloTable, loadSlos, SLO_LIMIT, sloBurns, statsSql, type SloStats } from "@/lib/slo";
 
 // Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
 const SERVICES = `
@@ -42,16 +43,35 @@ SELECT now64(3), {key:String}, {rule:String}, {service:String}, {instance:String
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
+/** Every SLO's 1h / 5m burn rates (one rollup query bounded to the last hour); undefined if unreadable, so the other rules still run. */
+async function sloRows() {
+  try {
+    await ensureSloTable();
+    const s = statsSql(3600);
+    const [slos, stats] = await Promise.all([loadSlos(), query<SloStats>(s.sql, s.params)]);
+    // shortcut: loadSlos stops at SLO_LIMIT, and a missing SLO would read as deleted (RESOLVED); page beyond it if ever needed.
+    if (slos.length >= SLO_LIMIT) throw new Error(`${SLO_LIMIT}+ SLOs, more than one read covers`);
+    return sloBurns(slos, stats);
+  } catch (err) {
+    console.error(`[alerts] SLO burn rates not read: ${message(err)}`);
+    return undefined;
+  }
+}
+
 async function tick(url: URL, opts: CardOptions) {
   await ensureAlertTables();
-  const [services, instances, latest, rules] = await Promise.all([
+  const [services, instances, latest, rules, slos] = await Promise.all([
     query<ServiceRow>(SERVICES),
     query<InstanceRow>(INSTANCES),
     query<Latest>(LATEST),
     loadRuleRows(), // per-service settings, read every tick so saves apply on the next one
+    sloRows(),
   ]);
-  for (const a of evaluate(services, instances, latest, toSettings(rules))) {
-    const summary = a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms` : `ago=${a.ago ?? "-"}s`;
+  for (const a of evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos)) {
+    const summary =
+      a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms`
+      : a.rule === "slo_burn" ? (a.slo ? `slo=${a.slo.name} 1h=${a.slo.burn1h.toFixed(1)}x 5m=${a.slo.burn5m.toFixed(1)}x` : "slo deleted")
+      : `ago=${a.ago ?? "-"}s`;
     try {
       await send(url, buildCard(a, opts));
       // Recorded only after a successful send, so a failed send is retried next tick.

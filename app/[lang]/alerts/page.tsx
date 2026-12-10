@@ -6,7 +6,7 @@ import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
 import { ALERT_RANGES, alertSearch, EPISODE_LIMIT, episodesSql, FIRING_LIMIT, firingSql, parseAlertParams, RULES, summarySql, type AlertParams, type AlertRange, type Episode } from "@/lib/alert-history";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
-import { DEFAULT_RULES, formatDuration, ruleState, type Rule } from "@/lib/alerts";
+import { DEFAULT_RULES, formatDuration, ruleState, sloIdOf, type Rule } from "@/lib/alerts";
 import { INSTANCE_STALE_SEC } from "@/lib/scope";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
@@ -163,6 +163,11 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                         <Link href={svcHref(a)} className={link}>
                           {t.serviceLink}
                         </Link>
+                        {a.rule === "slo_burn" && (
+                          <Link href={`/${locale}/slo/${encodeURIComponent(sloIdOf(a.key))}`} className={link}>
+                            {t.sloLink}
+                          </Link>
+                        )}
                         {a.rule === "service_critical" && (
                           <Link href={`/${locale}/traces?${new URLSearchParams({ service: a.service, status: "error" })}`} className={link}>
                             {t.errorTraces}

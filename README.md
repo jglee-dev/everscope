@@ -29,6 +29,7 @@ http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en
 | 서비스 목록 | `/ko` |
 | 서비스 상세 (차트, X-View, 엔드포인트, 런타임 지표) | `/ko/services/kotlin-api` |
 | 트랜잭션 프로파일 | X-View에서 드래그로 선택 → 목록에서 클릭 |
+| SLO·에러 버짓 (서비스/엔드포인트별 가용성·지연 목표, 7일/30일 버짓, 1h·6h 소진율. 관리자만 생성·수정) | `/ko/slo` |
 
 종료: `pnpm samples:down` (데이터까지 지우려면 `docker compose down -v`)
 
@@ -121,6 +122,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=$POD_NAME,service.version=$APP_VERS
 | 규칙 | 조건 |
 |---|---|
 | 서비스 위험 | 최근 5분 Server 트랜잭션 20건 이상이고 에러율 ≥ 5% 또는 p95 ≥ 2000ms (대시보드의 "위험"과 같은 기준). 서비스 전체 집계 기준이라, 인스턴스 하나만 나빠서 대시보드 카드만 "위험"인 경우는 알리지 않습니다. 트랜잭션이 20건 미만이거나 없으면 판단을 보류하고 상태를 유지합니다(트래픽이 끊겼다고 "해소"로 보지 않음) |
+| SLO 빠른 소진 | SLO의 1시간·5분 소진율이 모두 14.4배 이상 (Google SRE 다중 윈도 기준). 서비스 음소거와 최소 트랜잭션(직전 5분 요청 수)을 따르며, 둘 중 하나라도 내려가면 해소 |
 | 인스턴스 응답 없음 | 최근 15분 안에 보였던 인스턴스가 60초 넘게 데이터(트레이스·로그·지표)를 보내지 않음. 같은 서비스에 그 뒤(2분 여유)로 새 인스턴스가 떠 있으면 재시작·배포로 id가 바뀐 것으로 보고 알리지 않습니다 |
 
 상태가 바뀔 때만 보냅니다: 발생 시 한 번, 해소 시 한 번(지속 시간 포함). 이력은 ClickHouse `everscope_alerts` 테이블(30일 보관)에 남아 서버를 재시작해도 중복 발송하지 않습니다. 전송에 실패하면 기록하지 않고 다음 주기에 다시 보냅니다.
@@ -187,6 +189,7 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `app/(auth)/[lang]/login/` — 로그인 화면 (앱 셸 없이 별도 루트 레이아웃)
 - `scripts/users.ts` — `pnpm user:*` CLI
 - `lib/rollups.ts`, `scripts/db-migrate.ts` — 1분 집계 테이블 (스키마·백필 / 원본·롤업 선택)
+- `lib/slo.ts` — SLO 테이블(`everscope_slos`)·에러 버짓/소진율 계산. 가용성은 요청 단위(롤업 calls/errors), 지연은 분 단위(1분 p99 ≤ 기준이면 좋은 분: 롤업 t-digest로는 "기준 이하 요청 수"를 셀 수 없음. 나쁜 1분 하나로 호출되지 않도록 지연 목표는 99.5%까지)
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
 
 환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림), 인증은 [인증](#인증) 참고)
