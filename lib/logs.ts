@@ -2,6 +2,8 @@
 import { isLevel, minSeverity, type Level } from "./severity.ts";
 import { INSTANCE_COL, parseScope } from "./scope.ts";
 import type { Param } from "./clickhouse.ts";
+import { RAW_TTL_SECONDS } from "./rollups.ts";
+import { parseWindow, setWindow, windowParams, windowWhere, type TimeWindow } from "./time-window.ts";
 
 // Histogram bucket size scales with the range (~60-72 bars).
 export const RANGES = {
@@ -21,7 +23,10 @@ export type LogFilters = {
   traceId?: string;
   range: Range;
   before?: number; // exclusive upper bound, epoch ms
+  w: TimeWindow;
 };
+/** Logs keep 72h (collector TTL); windows up to the longest range. */
+export const LOG_LIMITS = { max: RANGES["24h"].seconds, oldest: RAW_TTL_SECONDS };
 
 type SearchParamsLike = URLSearchParams | Record<string, string | string[] | undefined>;
 
@@ -31,7 +36,8 @@ function get(sp: SearchParamsLike, key: string): string | undefined {
   return s ? s : undefined;
 }
 
-export function parseFilters(sp: SearchParamsLike): LogFilters {
+/** `now`: unix s (validates ?from=&to=). */
+export function parseFilters(sp: SearchParamsLike, now: number): LogFilters {
   const service = get(sp, "service");
   const level = get(sp, "level");
   const q = get(sp, "q");
@@ -39,14 +45,16 @@ export function parseFilters(sp: SearchParamsLike): LogFilters {
   const range = get(sp, "range");
   const before = get(sp, "before");
   const svc = service && service.length <= 256 ? service : undefined;
+  const r = range && range in RANGES ? (range as Range) : "1h";
   return {
     service: svc,
     instances: svc ? parseScope(sp).instances : [],
     level: level && isLevel(level) ? level : undefined,
     q: q?.slice(0, 256),
     traceId: traceId && /^[0-9a-f]{32}$/i.test(traceId) ? traceId.toLowerCase() : undefined,
-    range: range && range in RANGES ? (range as Range) : "1h",
+    range: r,
     before: before && /^\d{1,15}$/.test(before) ? Number(before) : undefined,
+    w: parseWindow(get(sp, "from"), get(sp, "to"), RANGES[r].seconds, LOG_LIMITS, now),
   };
 }
 
@@ -55,6 +63,7 @@ export function toSearch(f: LogFilters, over: Partial<LogFilters> = {}): string 
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries({ ...f, ...over })) {
     if (k === "instances") for (const i of (v as string[] | undefined) ?? []) qs.append("instance", i);
+    else if (k === "w") setWindow(qs, v as TimeWindow | undefined);
     else if (v !== undefined && v !== "") qs.set(k, String(v));
   }
   return qs.toString();
@@ -65,8 +74,8 @@ export function toSearch(f: LogFilters, over: Partial<LogFilters> = {}): string 
  * `paging: false` drops the `before` cursor (the histogram shows the whole range).
  */
 export function buildWhere(f: LogFilters, { paging = true } = {}) {
-  const where = ["Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND"];
-  const params: Record<string, Param> = { seconds: RANGES[f.range].seconds };
+  const where = [windowWhere(f.w, "Timestamp")];
+  const params: Record<string, Param> = { ...windowParams(f.w) };
   if (f.service) {
     where.push("ServiceName = {service:String}");
     params.service = f.service;

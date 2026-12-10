@@ -2,6 +2,8 @@
 // No next/* or "@/" imports so node:test can load it.
 import { INSTANCE_COL, parseScope, scopeWhere, type Scope } from "./scope.ts";
 import type { Param } from "./clickhouse.ts";
+import { RAW_TTL_SECONDS } from "./rollups.ts";
+import { parseWindow, setWindow, windowParams, windowWhere, type TimeWindow } from "./time-window.ts";
 
 // Raw otel_traces only (72h TTL).
 export const TRACE_RANGES = { "15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "72h": 259200 } as const;
@@ -25,7 +27,10 @@ export type TraceParams = Scope & {
   val?: string;
   sort: TraceSort;
   before?: string; // newest-sort cursor "<ns>-<spanId>": rows strictly older than that span
+  w: TimeWindow;
 };
+/** Raw spans only: windows inside raw retention. */
+export const TRACE_LIMITS = { max: TRACE_RANGES["72h"], oldest: RAW_TTL_SECONDS };
 
 type Source = Record<string, string | string[] | undefined>;
 const one = (sp: Source, k: string) => {
@@ -44,7 +49,8 @@ export const traceIdOf = (s?: string | string[]) => {
   return /^[0-9a-f]{32}$/i.test(v) ? v.toLowerCase() : undefined;
 };
 
-export function parseTraceParams(sp: Source): TraceParams {
+/** `now`: unix s (validates ?from=&to=). */
+export function parseTraceParams(sp: Source, now: number): TraceParams {
   const { service, instances } = parseScope(sp);
   let min = msOf(one(sp, "min"));
   let max = msOf(one(sp, "max"));
@@ -54,10 +60,11 @@ export function parseTraceParams(sp: Source): TraceParams {
   const val = one(sp, "val")?.slice(0, 200);
   const sort = pick(one(sp, "sort"), TRACE_SORTS, "newest");
   const before = one(sp, "before");
+  const range = pick(one(sp, "range"), traceRanges, "1h");
   return {
     service,
     instances: service ? instances : [],
-    range: pick(one(sp, "range"), traceRanges, "1h"),
+    range,
     endpoint: one(sp, "endpoint")?.slice(0, 300),
     min,
     max,
@@ -67,6 +74,7 @@ export function parseTraceParams(sp: Source): TraceParams {
     ...(attr && val && { attr, val }),
     sort,
     before: sort === "newest" && before && /^\d{1,19}-[0-9a-f]{16}$/.test(before) ? before : undefined,
+    w: parseWindow(one(sp, "from"), one(sp, "to"), TRACE_RANGES[range], TRACE_LIMITS, now),
   };
 }
 
@@ -88,6 +96,7 @@ export function traceSearch(p: TraceParams, over: Partial<TraceParams> = {}): st
   }
   if (v.sort !== "newest") q.set("sort", v.sort);
   if (v.before) q.set("before", v.before);
+  setWindow(q, v.w);
   const s = q.toString();
   return s ? `?${s}` : "";
 }
@@ -104,8 +113,8 @@ const HTTP_METHOD_SQL =
  */
 export function traceWhere(p: TraceParams): { sql: string; params: Record<string, Param> } {
   const scope = scopeWhere(p);
-  let sql = `Timestamp >= now() - {seconds:UInt32} AND SpanKind = 'Server'${scope.sql}`;
-  const params: Record<string, Param> = { seconds: TRACE_RANGES[p.range], ...scope.params };
+  let sql = `${windowWhere(p.w, "Timestamp")} AND SpanKind = 'Server'${scope.sql}`;
+  const params: Record<string, Param> = { ...windowParams(p.w), ...scope.params };
   if (p.endpoint) {
     sql += " AND SpanName = {endpoint:String}";
     params.endpoint = p.endpoint;

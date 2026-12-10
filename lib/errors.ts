@@ -1,6 +1,8 @@
 // Error groups (Sentry-style issues) over raw spans: URL params, message normalization and the occurrence SQL.
 // No next/* or "@/" imports so node:test can load it.
 import { parseScope, type Scope } from "./scope.ts";
+import { RAW_TTL_SECONDS } from "./rollups.ts";
+import { parseWindow, setWindow, startSql, type TimeWindow } from "./time-window.ts";
 
 // Raw otel_traces only (72h TTL). step = range / 30 buckets (sparklines and the detail chart).
 export const RANGES = {
@@ -16,7 +18,9 @@ export const BUCKETS = 30;
 export const GROUP_LIMIT = 100;
 
 export type Sort = "count" | "recent";
-export type ErrorParams = Scope & { range: Range; q?: string; sort: Sort };
+export type ErrorParams = Scope & { range: Range; q?: string; sort: Sort; w: TimeWindow };
+/** Raw spans only: windows up to the longest range, inside raw retention. */
+export const ERROR_LIMITS = { max: RANGES["24h"].seconds, oldest: RAW_TTL_SECONDS };
 
 type SP = URLSearchParams | Record<string, string | string[] | undefined>;
 const first = (sp: SP, k: string) => {
@@ -24,17 +28,23 @@ const first = (sp: SP, k: string) => {
   return (Array.isArray(v) ? v[0] : v)?.trim() || undefined;
 };
 
-export function parseErrorParams(sp: SP): ErrorParams {
-  const range = first(sp, "range");
+/** `now`: unix s (validates ?from=&to=). */
+export function parseErrorParams(sp: SP, now: number): ErrorParams {
+  const r = first(sp, "range");
   const { service, instances } = parseScope(sp);
+  const range = r && r in RANGES ? (r as Range) : "1h";
   return {
     service,
     instances: service ? instances : [],
-    range: range && range in RANGES ? (range as Range) : "1h",
+    range,
     q: first(sp, "q")?.slice(0, 200),
     sort: first(sp, "sort") === "recent" ? "recent" : "count",
+    w: parseWindow(first(sp, "from"), first(sp, "to"), RANGES[range].seconds, ERROR_LIMITS, now),
   };
 }
+
+/** Sparkline / chart bucket: the range's own, or the absolute window split into BUCKETS. */
+export const errorStep = (p: ErrorParams) => (p.w.absolute ? Math.ceil(p.w.seconds / BUCKETS) : RANGES[p.range].step);
 
 /** Query string for links that keep the current view; `over` replaces fields (undefined drops one). */
 export function errorSearch(p: Partial<ErrorParams>, over: Partial<ErrorParams> = {}): string {
@@ -45,6 +55,7 @@ export function errorSearch(p: Partial<ErrorParams>, over: Partial<ErrorParams> 
   for (const i of m.service ? (m.instances ?? []) : []) qs.append("instance", i);
   if (m.q) qs.set("q", m.q);
   if (m.sort === "recent") qs.set("sort", "recent");
+  setWindow(qs, m.w);
   const s = qs.toString();
   return s ? `?${s}` : "";
 }
@@ -79,14 +90,13 @@ const INSTANCE = "ResourceAttributes['service.instance.id']";
 const VERSION = "ResourceAttributes['service.version']";
 
 /**
- * `occ` CTE: one row per error occurrence in [now - {since}, now), columns
+ * `occ` CTE: one row per error occurrence where `time` (a trusted condition on Timestamp; default [now - {since}, now)) holds, columns
  * ts, service, instance, version, TraceId, SpanId, SpanName, src ('exception' | 'status'), type, message, location, stack, code (HTTP status, (b) only),
  * status (StatusCode), attrs (SpanAttributes), fp. Unselected columns are pruned, so attrs costs nothing in the list.
  * (a) every exception span event; (b) StatusCode = 'Error' spans that carry no exception event.
  * `where` is an extra " AND ..." fragment on otel_traces with bound params only (scopeWhere()).
  */
-export function occurrencesSql(where: string): string {
-  const time = "Timestamp >= now() - {since:UInt32}";
+export function occurrencesSql(where: string, time = "Timestamp >= now() - {since:UInt32}"): string {
   const status = "coalesce(nullIf(SpanAttributes['http.response.status_code'], ''), SpanAttributes['http.status_code'])";
   return `occ AS (
     SELECT ts, service, instance, version, TraceId, SpanId, SpanName, src, type, message, location, stack, code, status, attrs,
@@ -117,9 +127,9 @@ export function occurrencesSql(where: string): string {
   )`;
 }
 
-/** Bucket index (0..BUCKETS-1) of `ts` in the range; use with params {since, step}. */
-export const BUCKET_SQL =
-  "least(intDiv(toUnixTimestamp(ts) - (toUnixTimestamp(now()) - {since:UInt32}), {step:UInt32}), " + (BUCKETS - 1) + ")";
+/** Bucket index (0..BUCKETS-1) of `ts` in the window; params: windowParams(w) and step. */
+export const bucketSql = (w: TimeWindow) =>
+  `least(intDiv(toUnixTimestamp(ts) - ${startSql(w)}, {step:UInt32}), ${BUCKETS - 1})`;
 
 /** Dense per-bucket counts from sumMap's sparse ([bucket], [count]) result. */
 export function denseBuckets(keys: number[], values: number[]): number[] {

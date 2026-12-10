@@ -1,5 +1,6 @@
 import { query } from "@/lib/clickhouse";
 import { buildWhere, RANGES, type LogFilters } from "@/lib/logs";
+import { windowStep } from "@/lib/time-window";
 import { levelOf, levels, type Level } from "@/lib/severity";
 import type { Locale } from "@/i18n/config";
 import type { LogStrings } from "./log-row";
@@ -18,7 +19,8 @@ const stackOrder = [...levels].reverse(); // most severe at the bottom, where it
 type Row = { t: number; sev: number; n: number; now: number };
 
 export default async function Histogram({ filters, locale, t }: { filters: LogFilters; locale: Locale; t: LogStrings }) {
-  const { seconds, step } = RANGES[filters.range];
+  const { w } = filters;
+  const step = windowStep(w, RANGES[filters.range].step);
   const { where, params } = buildWhere(filters, { paging: false });
   const rows = await query<Row>(
     `SELECT intDiv(toUnixTimestamp(Timestamp), {step:UInt32}) * {step:UInt32} AS t, SeverityNumber AS sev, count() AS n,
@@ -28,8 +30,10 @@ export default async function Histogram({ filters, locale, t }: { filters: LogFi
   );
   if (rows.length === 0) return null; // the table below shows the empty state
 
-  const end = Math.floor(rows[0].now / step) * step;
-  const start = Math.floor((rows[0].now - seconds) / step) * step;
+  // Relative: on ClickHouse's clock; absolute: the window (its last bucket starts before `to`).
+  const last = w.absolute ? w.to - 1 : rows[0].now;
+  const end = Math.floor(last / step) * step;
+  const start = Math.floor((last + 1 - w.seconds) / step) * step;
   const buckets = new Map<number, Record<Level, number>>();
   for (let b = start; b <= end; b += step) buckets.set(b, { trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 });
   const totals: Record<Level, number> = { trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 };
@@ -45,7 +49,7 @@ export default async function Histogram({ filters, locale, t }: { filters: LogFi
   const max = Math.max(1, ...[...buckets.values()].map((c) => levels.reduce((s, l) => s + c[l], 0)));
   const present = levels.filter((l) => totals[l] > 0);
   const label = t.volumeLabel
-    .replace("{range}", t.ranges[filters.range])
+    .replace("{range}", w.absolute ? `${clock.format(w.from * 1000)}–${clock.format(w.to * 1000)}` : t.ranges[filters.range])
     .replace("{counts}", present.map((l) => `${num.format(totals[l])} ${t.levels[l]}`).join(", "));
   const W = 10; // viewBox units per bucket
   const H = 100;

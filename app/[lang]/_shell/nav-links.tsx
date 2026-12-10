@@ -12,14 +12,15 @@ const SECTIONS = ["topology", "traces", "endpoints", "errors", "calls", "logs", 
 /** Sidebar items with the active one highlighted; scoped pages (traces, endpoints, errors, calls, logs, slo, alerts) carry the current service/instance. */
 export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const pathname = usePathname();
-  const scope = currentScope(pathname, useSearchParams());
+  const sp = useSearchParams();
+  const scope = currentScope(pathname, sp);
   const section = SECTIONS.find((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
   // Pages reached from the user menu (account, settings) highlight nothing; service pages belong to the dashboard.
   const offNav = ["account", "settings"].some((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
   const active: Key | undefined = section ?? (offNav ? undefined : "dashboard");
   // Service, trace and error-group pages highlight their parent section but are not that page itself.
   const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
-  const hrefs = { traces: scopedHref(locale, "traces", scope), endpoints: scopedHref(locale, "endpoints", scope), errors: scopedHref(locale, "errors", scope), calls: scopedHref(locale, "calls", scope), logs: scopedHref(locale, "logs", scope), slo: scopedHref(locale, "slo", scope), alerts: scopedHref(locale, "alerts", scope) };
+  const hrefs = { traces: scopedHref(locale, "traces", scope, sp), endpoints: scopedHref(locale, "endpoints", scope, sp), errors: scopedHref(locale, "errors", scope, sp), calls: scopedHref(locale, "calls", scope, sp), logs: scopedHref(locale, "logs", scope, sp), slo: scopedHref(locale, "slo", scope, sp), alerts: scopedHref(locale, "alerts", scope, sp) };
   return <NavList locale={locale} t={t} active={active} exact={exact} hrefs={hrefs} />;
 }
 

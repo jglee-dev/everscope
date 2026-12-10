@@ -3,11 +3,12 @@ import { Suspense } from "react";
 import Link from "next/link";
 import AutoRefresh from "@/components/auto-refresh";
 import { query } from "@/lib/clickhouse";
-import { CALL_RANGES, callSearch, callSource, formatMs, hostService, KINDS, listSql, parseCallParams, type CallParams, type CallSort } from "@/lib/calls";
+import { callSearch, callSource, formatMs, hostService, KINDS, listSql, parseCallParams, type CallParams, type CallSort } from "@/lib/calls";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
 import { loadInstances } from "../_dashboard/overview";
 import { chip, errText, RangeNav, ScopeLine, StatusClasses, tableBox, td, th, type T } from "./ui";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { calls, common } = await getDictionary();
@@ -20,12 +21,13 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/calls">)
   const base = `/${locale}/calls`;
   return (
     <div className="flex flex-col gap-4">
-      <AutoRefresh seconds={30} />
       <Suspense fallback={<h1 className="text-xl font-semibold">{t.title}</h1>}>
-        {searchParams.then((sp) => {
-          const p = parseCallParams(sp);
+        {searchParams.then(async (sp) => {
+          const p = parseCallParams(sp, await nowSeconds());
           return (
             <>
+              {/* An absolute window does not change: nothing to refresh. */}
+              {!p.w.absolute && <AutoRefresh seconds={30} />}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <h1 className="text-xl font-semibold">{t.title}</h1>
@@ -42,7 +44,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/calls">)
                     ))}
                   </nav>
                 </div>
-                <RangeNav p={p} base={base} t={t} />
+                <RangeNav p={p} base={base} t={t} locale={locale} tt={dict.time} />
               </div>
               <ScopeLine p={p} base={base} t={t} />
               <form action={base} method="get" className="flex flex-wrap items-center gap-2 text-sm">
@@ -70,7 +72,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/calls">)
                   </Link>
                 )}
               </form>
-              <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
+              <Suspense key={callSearch(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
                 <CallTable p={p} locale={locale} t={t} />
               </Suspense>
             </>
@@ -91,7 +93,7 @@ async function CallTable({ p, locale, t }: { p: CallParams; locale: Locale; t: T
   const src = callSource(p);
   const [rows, known] = await Promise.all([
     query<Row>(listSql(src.sql, p.sort), { ...src.params, q: p.q }),
-    p.kind === "http" ? loadInstances(CALL_RANGES[p.range].seconds) : [],
+    p.kind === "http" ? loadInstances(p.w.now - p.w.from) /* back to the window start, so a past window's instances are known */ : [],
   ]);
   if (rows.length === 0) return <p className="py-8 text-center text-sm opacity-60">{p.q ? t.noMatch : t.empty[p.kind]}</p>;
 

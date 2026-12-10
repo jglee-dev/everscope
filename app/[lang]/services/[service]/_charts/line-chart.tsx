@@ -1,4 +1,5 @@
 import type { Locale } from "@/i18n/config";
+import ChartZoom from "@/components/chart-zoom";
 
 // NaN values mark buckets with no data: drawn as a gap and left out of avg/max.
 export type Series = { name: string; className: string; values: number[] };
@@ -16,6 +17,7 @@ export default function LineChart({
   width: W = 600,
   fill = false,
   legend = true,
+  zoom,
   className = "rounded-lg border border-black/10 dark:border-white/10 p-4",
 }: {
   title: string;
@@ -32,6 +34,8 @@ export default function LineChart({
   fill?: boolean;
   /** Show the per-series legend in the caption (off when a shared legend is shown elsewhere). */
   legend?: boolean;
+  /** `fill` charts only: drag across the plot to open the page with ?from=&to= of that span; the value is the hint text. */
+  zoom?: string;
   /** Replaces the figure's default border/padding classes. */
   className?: string;
 }) {
@@ -76,7 +80,7 @@ export default function LineChart({
         ))}
       </figcaption>
       {fill ? (
-        <Filled title={`${title}. ${summary}`} times={times} xTicks={xTicks} time={time} num={num} yMax={yMax}>
+        <Filled title={`${title}. ${summary}`} times={times} xTicks={xTicks} time={time} num={num} yMax={yMax} zoom={zoom}>
           {series.map((s) => (
             <path
               key={s.name}
@@ -130,27 +134,37 @@ export default function LineChart({
 }
 
 // Label rows are 14px tall; the plot is inset by half a row so the y labels center on their grid lines.
-function Filled({ title, times, xTicks, time, num, yMax, children }: {
+function Filled({ title, times, xTicks, time, num, yMax, zoom, children }: {
   title: string;
   times: number[];
   xTicks: number[];
   time: Intl.DateTimeFormat;
   num: Intl.NumberFormat;
   yMax: number;
+  zoom?: string;
   children: React.ReactNode;
 }) {
+  const plot = "absolute inset-x-0 top-[7px] h-[calc(100%-14px)]";
+  const svg = (
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
+      {[0, 50, 100].map((y) => (
+        <line key={y} x1="0" x2="100" y1={y} y2={y} vectorEffect="non-scaling-stroke" className="stroke-black/10 dark:stroke-white/10" />
+      ))}
+      {children}
+    </svg>
+  );
   return (
     <div role="img" aria-label={title} className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-x-1.5 text-[11px] leading-[14px] tabular-nums">
       <div className="flex flex-col justify-between text-right opacity-60">
         {[1, 0.5, 0].map((f) => <span key={f}>{num.format(yMax * f)}</span>)}
       </div>
       <div className="relative">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-x-0 top-[7px] h-[calc(100%-14px)] w-full overflow-visible">
-          {[0, 50, 100].map((y) => (
-            <line key={y} x1="0" x2="100" y1={y} y2={y} vectorEffect="non-scaling-stroke" className="stroke-black/10 dark:stroke-white/10" />
-          ))}
-          {children}
-        </svg>
+        {/* The plot box: x 0..100% spans times[0]..times[last], which is all the zoom wrapper needs. */}
+        {zoom && times.length > 1 ? (
+          <ChartZoom t0={times[0]} t1={times[times.length - 1]} hint={zoom} className={plot}>{svg}</ChartZoom>
+        ) : (
+          <div className={plot}>{svg}</div>
+        )}
       </div>
       <div className="col-start-2 flex justify-between opacity-60">
         {times.length > 0 && xTicks.map((i, k) => <span key={k}>{time.format(times[i] * 1000)}</span>)}

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
+import WindowPicker from "@/components/window-picker";
 import { query } from "@/lib/clickhouse";
-import { parseFilters, RANGES, ranges, toSearch, type LogFilters } from "@/lib/logs";
+import { LOG_LIMITS, parseFilters, ranges, toSearch, type LogFilters } from "@/lib/logs";
+import { endSql, setWindow, windowParams, windowWhere } from "@/lib/time-window";
 import { levels } from "@/lib/severity";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
@@ -12,6 +14,7 @@ import LiveTail from "./live-tail";
 import ScopeFields from "./scope-fields";
 import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import type { LogStrings } from "./log-row";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { logs, common } = await getDictionary();
@@ -27,18 +30,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     // natural height; the log list takes the rest and scrolls inside (see LogTable / LiveTail).
     <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
       <Suspense fallback={<h1 className="text-xl font-semibold fit:text-lg">{t.title}</h1>}>
-        {searchParams.then((sp) => {
-          const filters = parseFilters(sp);
-          const live = sp.live === "1";
+        {searchParams.then(async (sp) => {
+          const filters = parseFilters(sp, await nowSeconds());
+          // Live tail always follows now: an absolute window turns it off (the Live link drops the window).
+          const live = sp.live === "1" && !filters.w.absolute;
           // Keyed by the query so a new search shows the fallback instead of stale rows.
-          const key = JSON.stringify(filters);
+          const key = toSearch(filters);
           return (
             <>
-              <div className="flex items-center justify-between gap-3">
-                <h1 className="text-xl font-semibold fit:text-lg">{t.title}</h1>
+              <div className="flex items-center gap-3">
+                <h1 className="mr-auto text-xl font-semibold fit:text-lg">{t.title}</h1>
+                {!live && <WindowPicker w={filters.w} limits={LOG_LIMITS} locale={locale} t={dict.time} />}
                 {/* ?live=1 keeps the live view shareable; it always tails from now, so the page cursor is dropped. */}
                 <Link
-                  href={`/${locale}/logs?${toSearch(filters, { before: undefined })}${live ? "" : "&live=1"}`}
+                  href={`/${locale}/logs?${toSearch(filters, { before: undefined, w: undefined })}${live ? "" : "&live=1"}`}
                   className="rounded border border-black/15 px-3 py-1 text-sm hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
                 >
                   {live ? t.liveStop : t.live}
@@ -71,21 +76,21 @@ const field =
 // Plain GET form: filters live in the URL, so every view is shareable and works without JavaScript.
 async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; live: boolean; locale: Locale; t: LogStrings }) {
   const { multiSelect } = (await getDictionary()).common;
-  const seconds = RANGES[filters.range].seconds;
+  const win = windowParams(filters.w);
   const [services, instances] = await Promise.all([
     query<{ name: string }>(
       `SELECT DISTINCT ServiceName AS name FROM otel_logs
-       WHERE Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND ORDER BY name`,
-      { seconds },
+       WHERE ${windowWhere(filters.w, "Timestamp")} ORDER BY name`,
+      win,
     ),
     // Instances of the selected service that logged in the range; silent for INSTANCE_STALE_SEC = "no data".
     filters.service
       ? query<{ id: string; stale: number }>(
-          `SELECT ${INSTANCE_COL} AS id, max(Timestamp) < now64(3) - INTERVAL {stale:UInt32} SECOND AS stale
+          `SELECT ${INSTANCE_COL} AS id, max(Timestamp) < toDateTime(${endSql(filters.w)}) - INTERVAL {stale:UInt32} SECOND AS stale
            FROM otel_logs
-           WHERE Timestamp >= now64(3) - INTERVAL {seconds:UInt32} SECOND AND ServiceName = {service:String} AND id != ''
+           WHERE ${windowWhere(filters.w, "Timestamp")} AND ServiceName = {service:String} AND id != ''
            GROUP BY id ORDER BY stale, id`,
-          { seconds, service: filters.service, stale: INSTANCE_STALE_SEC },
+          { ...win, service: filters.service, stale: INSTANCE_STALE_SEC },
         )
       : ([] as { id: string; stale: number }[]),
   ]);
@@ -97,6 +102,10 @@ async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; li
   return (
     <form action={`/${locale}/logs`} method="get" aria-label={t.filters} className="flex flex-wrap items-end gap-3 fit:shrink-0 fit:gap-x-3 fit:gap-y-2">
       {live && <input type="hidden" name="live" value="1" />}
+      {/* An absolute window stays for a new search; the range select is hidden meanwhile (the picker's Clear brings it back). */}
+      {[...setWindow(new URLSearchParams(filters.w.absolute ? { range: filters.range } : {}), filters.w)].map(([k, v]) => (
+        <input key={k} type="hidden" name={k} value={v} />
+      ))}
       <ScopeFields
         services={names}
         instances={instances}
@@ -132,16 +141,18 @@ async function FilterBar({ filters, live, locale, t }: { filters: LogFilters; li
           className={`${field} w-72 font-mono`}
         />
       </label>
-      <label className="flex flex-col gap-1 text-xs">
-        <span className="opacity-70">{t.range}</span>
-        <select name="range" defaultValue={filters.range} className={field}>
-          {ranges.map((r) => (
-            <option key={r} value={r}>
-              {t.ranges[r]}
-            </option>
-          ))}
-        </select>
-      </label>
+      {!filters.w.absolute && (
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="opacity-70">{t.range}</span>
+          <select name="range" defaultValue={filters.range} className={field}>
+            {ranges.map((r) => (
+              <option key={r} value={r}>
+                {t.ranges[r]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button
         type="submit"
         className="rounded bg-foreground px-3 py-1 text-sm font-medium text-background hover:opacity-90"

@@ -4,11 +4,13 @@ import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { parseScope, scopeWhere, setInstances } from "@/lib/scope";
 import { ENDPOINT_ID_SQL, endpointSearch } from "@/lib/endpoints";
-import { RAW_TTL_SECONDS, SERVICE_RANGES as RANGES, serviceSource, type ServiceRange as Range } from "@/lib/rollups";
+import { RAW_TTL_SECONDS, SERVICE_LIMITS, SERVICE_RANGES as RANGES, serviceSource, type ServiceRange as Range } from "@/lib/rollups";
+import { endSql, fillSql, parseWindow, setWindow, windowParams, windowStep, windowWhere, type TimeWindow } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import AutoRefresh from "@/components/auto-refresh";
 import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
+import WindowPicker from "@/components/window-picker";
 import LineChart from "./_charts/line-chart";
 import XView from "./xview";
 import RuntimeMetrics from "./runtime-metrics";
@@ -17,6 +19,7 @@ import Instances from "./instances";
 import Versions from "./versions";
 import { limitsFor } from "../../_dashboard/instances";
 import { loadRules } from "../../_dashboard/overview";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
   const [{ service }, { common }] = await Promise.all([params, getDictionary()]);
@@ -38,10 +41,12 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
       className="grid gap-6 fit:h-full fit:grid-cols-12 fit:grid-rows-[auto_clamp(11rem,27vh,20rem)_minmax(0,1fr)_auto] fit:gap-3"
     >
       <Suspense fallback={<p className="text-sm opacity-60">{dict.common.loading}</p>}>
-        {Promise.all([params, searchParams]).then(([p, sp]) => {
+        {Promise.all([params, searchParams]).then(async ([p, sp]) => {
           const range = typeof sp.range === "string" && sp.range in RANGES ? (sp.range as Range) : "15m";
           const { instances } = parseScope(sp);
-          return <ServiceDetail service={decode(p.service)} instances={instances} range={range} locale={locale} dict={dict} />;
+          const str = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+          const w = parseWindow(str(sp.from), str(sp.to), RANGES[range].seconds, SERVICE_LIMITS, await nowSeconds());
+          return <ServiceDetail service={decode(p.service)} instances={instances} range={range} w={w} locale={locale} dict={dict} />;
         })}
       </Suspense>
     </div>
@@ -57,17 +62,19 @@ function decode(s: string) {
   }
 }
 
-type Props = { service: string; instances: string[]; range: Range; locale: Locale; dict: Dictionary };
+type Props = { service: string; instances: string[]; range: Range; w: TimeWindow; locale: Locale; dict: Dictionary };
 
-function ServiceDetail({ service, instances, range, locale, dict }: Props) {
+function ServiceDetail({ service, instances, range, w, locale, dict }: Props) {
   const t = dict.service;
   const base = `/${locale}/services/${encodeURIComponent(service)}`;
-  const href = (r: Range, group: string[]) => `${base}?${setInstances(new URLSearchParams({ range: r }), group)}`;
-  const scoped = { service, instances, range, locale, dict };
+  // `win`: keep the absolute window (instance chips); range buttons leave it out.
+  const href = (r: Range, group: string[], win?: TimeWindow) => `${base}?${setWindow(setInstances(new URLSearchParams({ range: r }), group), win)}`;
+  const scoped = { service, instances, range, w, locale, dict };
   const loading = <p className="text-sm opacity-60">{dict.common.loading}</p>;
   return (
     <>
-      <AutoRefresh seconds={10} />
+      {/* An absolute window does not change: nothing to refresh. */}
+      {!w.absolute && <AutoRefresh seconds={10} />}
       <div className="flex flex-wrap items-center justify-between gap-4 fit:col-span-12 fit:row-start-1 fit:gap-x-6 fit:gap-y-1">
         <div className="flex min-w-0 flex-col gap-1 fit:flex-row fit:flex-wrap fit:items-center fit:gap-x-4">
           <h1 className="text-2xl font-semibold tracking-tight break-all fit:text-xl">{service}</h1>
@@ -83,7 +90,7 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
                 >
                   <span className="font-mono font-medium break-all">{id}</span>
                   <Link
-                    href={href(range, instances.filter((i) => i !== id))}
+                    href={href(range, instances.filter((i) => i !== id), w)}
                     aria-label={t.removeInstance.replace("{id}", id)}
                     title={t.removeInstance.replace("{id}", id)}
                     className="rounded-full px-1.5 leading-5 opacity-70 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/15"
@@ -93,7 +100,7 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
                 </span>
               ))}
               {instances.length > 1 && (
-                <Link href={href(range, [])} className="text-sky-600 hover:underline dark:text-sky-400">
+                <Link href={href(range, [], w)} className="text-sky-600 hover:underline dark:text-sky-400">
                   {t.clearInstance}
                 </Link>
               )}
@@ -101,18 +108,22 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {RANGES[range].seconds > RAW_TTL_SECONDS && <p className="text-xs opacity-60">{dict.runtime.retentionNote}</p>}
+        {w.from < w.now - RAW_TTL_SECONDS && <p className="text-xs opacity-60">{dict.runtime.retentionNote}</p>}
+        <WindowPicker w={w} limits={SERVICE_LIMITS} locale={locale} t={dict.time} />
         <nav aria-label={t.range} className="flex rounded-md border border-black/10 dark:border-white/10 text-sm">
-          {(Object.keys(RANGES) as Range[]).map((r) => (
-            <Link
-              key={r}
-              href={href(r, instances)}
-              aria-current={r === range ? "page" : undefined}
-              className={`px-3 py-1 ${r === range ? "bg-black/10 dark:bg-white/15 font-medium" : "opacity-70 hover:opacity-100"}`}
-            >
-              {t.ranges[r]}
-            </Link>
-          ))}
+          {(Object.keys(RANGES) as Range[]).map((r) => {
+            const on = r === range && !w.absolute;
+            return (
+              <Link
+                key={r}
+                href={href(r, instances)}
+                aria-current={on ? "page" : undefined}
+                className={`px-3 py-1 ${on ? "bg-black/10 dark:bg-white/15 font-medium" : "opacity-70 hover:opacity-100"}`}
+              >
+                {t.ranges[r]}
+              </Link>
+            );
+          })}
         </nav>
         </div>
       </div>
@@ -134,12 +145,12 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
         {/* The first panel of each column keeps its natural height (up to 60%); the second scrolls in what is left. */}
         <FitPanel className={FIT_FIRST}>
           <Suspense fallback={loading}>
-            <Instances {...scoped} seconds={RANGES[range].seconds} />
+            <Instances {...scoped} />
           </Suspense>
         </FitPanel>
         <FitPanel>
           <Suspense fallback={loading}>
-            <Versions {...scoped} seconds={RANGES[range].seconds} />
+            <Versions {...scoped} />
           </Suspense>
         </FitPanel>
       </div>
@@ -151,7 +162,7 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
         </FitPanel>
         <FitPanel>
           <Suspense fallback={loading}>
-            <RecentLogs {...scoped} seconds={RANGES[range].seconds} />
+            <RecentLogs {...scoped} />
           </Suspense>
         </FitPanel>
       </div>
@@ -167,26 +178,24 @@ function ServiceDetail({ service, instances, range, locale, dict }: Props) {
 
 type Bucket = { t: number; secs: number; n: number; errors: number; avg: number; p95: number };
 
-async function Charts({ service, instances, range, locale, dict }: Props) {
+async function Charts({ service, instances, range, w, locale, dict }: Props) {
   const t = dict.service;
-  const { seconds, step } = RANGES[range];
-  const src = await serviceSource(seconds);
+  const src = await serviceSource(w);
+  const step = windowStep(w, RANGES[range].step, src.rollup ? 60 : 1);
   const scope = scopeWhere({ instances }, src.instance);
   // secs: seconds the bucket covers so far, so the newest (partial) bucket's rate is not diluted (2h buckets on 7d).
   // WITH FILL rows have secs = 0 and n = 0.
   const rows = await query<Bucket>(
     `SELECT intDiv(toUnixTimestamp(${src.ts}), {step:UInt32}) * {step:UInt32} AS t,
-            least({step:UInt32}, greatest(1, toUnixTimestamp(now()) - t)) AS secs,
+            least({step:UInt32}, greatest(1, ${endSql(w)} - t)) AS secs,
             ${src.calls} AS n, ${src.errors} AS errors, ${src.avgMs} AS avg, ${src.p95Ms} AS p95
      FROM ${src.table}
      WHERE ServiceName = {service:String} AND ${src.where}${scope.sql}
        -- Same step-aligned start as WITH FILL below so the first bucket is complete.
-       AND ${src.ts} >= toDateTime(intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32})
+       AND ${windowWhere(w, src.ts, true)}
      GROUP BY t
-     ORDER BY t WITH FILL
-       FROM intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32}
-       TO toUnixTimestamp(now()) STEP {step:UInt32}`,
-    { service, seconds, step, ...scope.params },
+     ORDER BY t ${fillSql(w)}`,
+    { service, ...windowParams(w), step, ...scope.params },
   );
   if (!rows.some((r) => r.n > 0)) return <p className="text-sm opacity-60">{dict.common.noData}</p>;
 
@@ -201,6 +210,7 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
           locale={locale}
           labels={labels}
           fill
+          zoom={dict.time.zoomHint}
           className={CHART}
           series={[
             { name: t.tps, className: "stroke-blue-500", values: rows.map((r) => r.n / (r.secs || step)) },
@@ -213,6 +223,7 @@ async function Charts({ service, instances, range, locale, dict }: Props) {
           locale={locale}
           labels={labels}
           fill
+          zoom={dict.time.zoomHint}
           className={CHART}
           series={[
             // Empty buckets have no latency: NaN makes the chart leave a gap instead of dropping to 0.
@@ -231,18 +242,17 @@ const CHART = "h-64 rounded-lg border border-black/10 p-4 dark:border-white/10 f
 
 type Endpoint = { id: string; name: string; n: number; avg: number; p95: number; max: number; errorRate: number };
 
-async function Endpoints({ service, instances, range, locale, dict }: Props) {
+async function Endpoints({ service, instances, range, w, locale, dict }: Props) {
   const t = dict.service;
-  const { seconds } = RANGES[range];
-  const src = await serviceSource(seconds);
+  const src = await serviceSource(w);
   const scope = scopeWhere({ instances }, src.instance);
   const rows = await query<Endpoint>(
     `SELECT SpanName AS name, ${ENDPOINT_ID_SQL} AS id, ${src.calls} AS n, ${src.avgMs} AS avg, ${src.p95Ms} AS p95, ${src.maxMs} AS max,
             ${src.errors} / n AS errorRate
      FROM ${src.table}
-     WHERE ServiceName = {service:String} AND ${src.where} AND ${src.ts} >= now() - {seconds:UInt32}${scope.sql}
+     WHERE ServiceName = {service:String} AND ${src.where} AND ${windowWhere(w, src.ts)}${scope.sql}
      GROUP BY ServiceName, SpanName ORDER BY n DESC LIMIT 50`,
-    { service, seconds, ...scope.params },
+    { service, ...windowParams(w), ...scope.params },
   );
   const high = limitsFor(await loadRules(), service).errorPct / 100;
   const int = new Intl.NumberFormat(locale);
@@ -273,7 +283,7 @@ async function Endpoints({ service, instances, range, locale, dict }: Props) {
               {rows.map((r) => (
                 <tr key={r.name} className="border-t border-black/10 dark:border-white/10">
                   <td className="min-w-36 px-3 py-2 font-mono wrap-anywhere">
-                    <Link href={`/${locale}/endpoints/${r.id}${endpointSearch({ service, instances, range, sort: "total", q: "" })}`} className="hover:underline">{r.name}</Link>
+                    <Link href={`/${locale}/endpoints/${r.id}${endpointSearch({ service, instances, range, sort: "total", q: "", w })}`} className="hover:underline">{r.name}</Link>
                   </td>
                   <td className={td}>{int.format(r.n)}</td>
                   <td className={td}>{ms.format(r.avg)}</td>

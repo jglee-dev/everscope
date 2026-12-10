@@ -7,10 +7,12 @@ import LineChart from "@/app/[lang]/services/[service]/_charts/line-chart";
 import { query } from "@/lib/clickhouse";
 import { scopeWhere } from "@/lib/scope";
 import { RAW_TTL_SECONDS } from "@/lib/rollups";
-import { BUCKETS, BUCKET_SQL, RANGES, denseBuckets, errorSearch, isGroupId, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams } from "@/lib/errors";
+import { BUCKETS, bucketSql, denseBuckets, errorSearch, errorStep, isGroupId, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams } from "@/lib/errors";
+import { setWindow, startSql, windowParams, windowStart, windowWhere } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import { NewBadge, RangeNav, ScopeChips, ServiceDot } from "../parts";
+import { nowSeconds } from "@/lib/clock";
 
 type T = Dictionary["errors"];
 type SP = Record<string, string | string[] | undefined>;
@@ -31,14 +33,15 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     //   stack trace                        | recent occurrences
     // Smaller screens stack the same sections in DOM order and scroll as a normal page.
     <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
-      <AutoRefresh seconds={30} />
       <Suspense fallback={<p className="text-sm opacity-60">{dict.common.loading}</p>}>
-        {Promise.all([params, searchParams]).then(([{ id }, sp]) => {
+        {Promise.all([params, searchParams]).then(async ([{ id }, sp]) => {
           // q and sort are not used here; they are kept so the back link returns to the same list.
-          const p = parseErrorParams(sp);
+          const p = parseErrorParams(sp, await nowSeconds());
           const base = `/${locale}/errors/${id}`;
           return (
             <>
+              {/* An absolute window does not change: nothing to refresh. */}
+              {!p.w.absolute && <AutoRefresh seconds={30} />}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 {/* Capped: many scoped instances would otherwise push the panels off screen. */}
                 <div className="flex min-w-0 flex-col gap-1 fit:max-h-14 fit:flex-row fit:flex-wrap fit:items-center fit:gap-x-4 fit:overflow-y-auto">
@@ -47,10 +50,10 @@ export default async function Page({ params, searchParams }: { params: Promise<{
                   </Link>
                   <ScopeChips base={base} p={p} t={t} />
                 </div>
-                <RangeNav base={base} p={p} t={t} />
+                <RangeNav base={base} p={p} t={t} locale={locale} tt={dict.time} />
               </div>
-              <Suspense key={JSON.stringify(p)} fallback={<div className="h-60 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
-                <Detail id={id.toLowerCase()} p={p} locale={locale} t={t} />
+              <Suspense key={errorSearch(p)} fallback={<div className="h-60 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
+                <Detail id={id.toLowerCase()} p={p} locale={locale} t={t} zoom={dict.time.zoomHint} />
               </Suspense>
             </>
           );
@@ -67,7 +70,7 @@ type Head = {
 type Recent = { ms: number; instance: string; version: string; SpanName: string; message: string; TraceId: string };
 type Sample = { stack: string; status: string; message: string; attrs: Record<string, string> };
 
-async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale: Locale; t: T }) {
+async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; locale: Locale; t: T; zoom: string }) {
   const notFound = (
     <div className="space-y-2 rounded-lg border border-black/10 p-8 text-center dark:border-white/10">
       <p className="font-medium">{t.notFound}</p>
@@ -75,16 +78,18 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
     </div>
   );
   if (!isGroupId(id)) return notFound;
-  const { seconds, step } = RANGES[p.range];
+  const step = errorStep(p);
   const scope = scopeWhere(p);
   // shortcut: each query re-scans the range (~50-250 ms each on the sample); materialize occurrences if spans grow large.
-  const W = `WITH ${occurrencesSql(scope.sql)}`;
-  const args = { ...scope.params, fp: id, since: seconds };
+  const W = `WITH ${occurrencesSql(scope.sql, windowWhere(p.w, "Timestamp"))}`;
+  // Whole raw retention (version history, first seen), whatever the window.
+  const ALL = `WITH ${occurrencesSql(scope.sql)}`;
+  const args = { ...scope.params, fp: id, ...windowParams(p.w) };
   const [[head], byInstance, byVersion, byEndpoint, recent, [sample], [firstAll]] = await Promise.all([
     query<Head>(
       `${W} SELECT any(service) AS service, argMax(type, ts) AS type, argMax(message, ts) AS message, any(location) AS location, any(src) AS src,
          count() AS n, uniqExact(TraceId) AS traces, toUnixTimestamp(min(ts)) AS first, toUnixTimestamp(max(ts)) AS last,
-         toUnixTimestamp(now()) AS now, sumMap([toUInt8(${BUCKET_SQL})], [toUInt32(1)]) AS buckets
+         toUnixTimestamp(now()) AS now, sumMap([toUInt8(${bucketSql(p.w)})], [toUInt32(1)]) AS buckets
        FROM occ WHERE fp = {fp:String} HAVING n > 0`,
       { ...args, step },
     ),
@@ -95,15 +100,15 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
     ),
     // Whole raw retention, newest first: the version where it first appeared stands out ("introduced in 1.5.0").
     query<{ key: string; n: number; first: number; last: number }>(
-      `${W} SELECT version AS key, count() AS n, toUnixTimestamp(min(ts)) AS first, toUnixTimestamp(max(ts)) AS last
+      `${ALL} SELECT version AS key, count() AS n, toUnixTimestamp(min(ts)) AS first, toUnixTimestamp(max(ts)) AS last
        FROM occ WHERE fp = {fp:String} GROUP BY key ORDER BY first DESC LIMIT 20`,
-      { ...args, since: RAW_TTL_SECONDS },
+      { ...scope.params, fp: id, since: RAW_TTL_SECONDS },
     ),
     // Root span of each affected trace (any service); roots start before the error, hence the 10 min margin.
     query<{ span: string; root: string; n: number }>(
       `${W}, o AS (SELECT TraceId, SpanName FROM occ WHERE fp = {fp:String}),
          roots AS (SELECT TraceId, any(SpanName) AS root FROM otel_traces
-           WHERE Timestamp >= now() - {since:UInt32} - 600 AND ParentSpanId = '' AND TraceId IN (SELECT TraceId FROM o) GROUP BY TraceId)
+           WHERE Timestamp >= toDateTime(${startSql(p.w)} - 600)${p.w.absolute ? " AND Timestamp < toDateTime({to:UInt32})" : ""} AND ParentSpanId = '' AND TraceId IN (SELECT TraceId FROM o) GROUP BY TraceId)
        SELECT o.SpanName AS span, roots.root AS root, count() AS n FROM o LEFT JOIN roots ON o.TraceId = roots.TraceId
        GROUP BY span, root ORDER BY n DESC LIMIT 20`,
       args,
@@ -115,8 +120,8 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
     ),
     query<Sample>(`${W} SELECT stack, status, message, attrs FROM occ WHERE fp = {fp:String} ORDER BY ts DESC LIMIT 1`, args),
     query<{ first: number }>(
-      `${W} SELECT toUnixTimestamp(min(ts)) AS first FROM occ WHERE fp = {fp:String} HAVING count() > 0`,
-      { ...args, since: RAW_TTL_SECONDS },
+      `${ALL} SELECT toUnixTimestamp(min(ts)) AS first FROM occ WHERE fp = {fp:String} HAVING count() > 0`,
+      { ...scope.params, fp: id, since: RAW_TTL_SECONDS },
     ),
   ]);
   if (!head) return notFound;
@@ -125,11 +130,15 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
   const int = new Intl.NumberFormat(locale);
   const abs = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" });
   const when = (s: number) => <span title={abs.format(s * 1000)}>{relativeTime(now - s, locale)}</span>;
-  const isNew = (firstAll?.first ?? head.first) >= now - seconds;
-  const start = now - seconds;
+  // As in bucketSql.
+  const start = windowStart(p.w, now);
+  const isNew = (firstAll?.first ?? head.first) >= start;
   const times = Array.from({ length: BUCKETS }, (_, i) => start + i * step);
-  const svcHref = (instance?: string) =>
-    `/${locale}/services/${encodeURIComponent(head.service)}${instance ? `?instance=${encodeURIComponent(instance)}` : ""}`;
+  // The service page keeps an absolute window (relative ranges differ between the pages, so they are not carried).
+  const svcHref = (instance?: string) => {
+    const q = setWindow(new URLSearchParams(instance ? { instance } : {}), p.w).toString();
+    return `/${locale}/services/${encodeURIComponent(head.service)}${q ? `?${q}` : ""}`;
+  };
   const stat = (label: string, value: React.ReactNode) => (
     <div className="flex flex-col">
       <dt className="text-xs opacity-60">{label}</dt>
@@ -170,6 +179,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: ErrorParams; locale
         locale={locale}
         labels={{ avg: t.avg, max: t.max }}
         legend={false}
+        zoom={zoom}
         // Fixed height on small screens (the default chart scales with width to ~400px); on fit screens it stretches to row 2.
         fill
         className="h-40 rounded-lg border border-black/10 px-3 py-2 dark:border-white/10 fit:col-span-7 fit:h-auto fit:min-h-0"

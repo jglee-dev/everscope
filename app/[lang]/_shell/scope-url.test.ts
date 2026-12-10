@@ -65,3 +65,14 @@ test("alerts keep range and rule; the settings page goes back to the alert list"
   assert.equal(scopeHref("/ko/alerts/settings", sp(""), { service: "b" }), "/ko/alerts?service=b");
   assert.equal(scopedHref("ko", "alerts", { service: "a", instances: ["a-1"] }), "/ko/alerts?service=a&instance=a-1");
 });
+
+test("an absolute time window (from/to) survives scope changes and sidebar links to windowed pages", () => {
+  const w = "from=1796000000&to=1796001800";
+  assert.equal(scopeHref("/ko/services/a", sp(`range=1h&${w}&instance=a-1`), { service: "b" }), `/ko/services/b?range=1h&${w}`);
+  assert.equal(scopeHref("/ko/calls", sp(`${w}&service=a`), { service: "b" }), `/ko/calls?${w}&service=b`);
+  assert.equal(scopeHref("/ko/errors/abc123", sp(`range=1h&${w}&service=a`), { service: "b" }), `/ko/errors?${w}&service=b`);
+  assert.equal(scopeHref("/ko/slo/0123456789abcdef", sp(`${w}&service=a`), { service: "b" }), "/ko/slo?service=b");
+  assert.equal(scopedHref("ko", "logs", { service: "a", instances: [] }, sp(`${w}&range=6h`)), `/ko/logs?service=a&${w}`);
+  assert.equal(scopedHref("ko", "alerts", { service: "a", instances: [] }, sp(w)), "/ko/alerts?service=a");
+  assert.equal(scopedHref("ko", "traces", { instances: [] }, sp("from=1")), "/ko/traces");
+});

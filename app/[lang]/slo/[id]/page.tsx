@@ -14,6 +14,7 @@ import { getDictionary, getLocale } from "@/i18n/dictionary";
 import LineChart from "../../services/[service]/_charts/line-chart";
 import { deleteSlo } from "../actions";
 import { FormMessage, link, objective, SloForm, STATUS_CLASS, type T } from "../ui";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { slo, common } = await getDictionary();
@@ -76,7 +77,8 @@ async function Detail({ id, locale, t, readOnly }: { id: string; locale: Locale;
   const day = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeZone: "UTC" });
   const abs = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", hourCycle: "h23" });
 
-  const traces = { ...parseTraceParams({}), service: slo.service, endpoint: slo.endpoint || undefined, range: "72h" as const };
+  const now = await nowSeconds();
+  const traces = { ...parseTraceParams({}, now), service: slo.service, endpoint: slo.endpoint || undefined, range: "72h" as const };
   const th = "px-3 py-2 text-right font-medium whitespace-nowrap";
   const td = "px-3 py-2 text-right tabular-nums whitespace-nowrap";
 
@@ -109,7 +111,7 @@ async function Detail({ id, locale, t, readOnly }: { id: string; locale: Locale;
         </dl>
         <p className="flex flex-wrap gap-x-3 text-sm">
           {slo.endpoint && (
-            <Link href={`/${locale}/endpoints/${slo.endpointId}${endpointSearch({ ...parseEndpointParams({}), service: slo.service, range: "7d" })}`} className={link}>
+            <Link href={`/${locale}/endpoints/${slo.endpointId}${endpointSearch({ ...parseEndpointParams({}, now), service: slo.service, range: "7d" })}`} className={link}>
               {t.links.endpoint}
             </Link>
           )}

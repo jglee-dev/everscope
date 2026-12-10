@@ -3,14 +3,18 @@ import { query } from "@/lib/clickhouse";
 import { buildWhere, parseFilters } from "@/lib/logs";
 import { logColumns, type LogRecord } from "@/app/[lang]/logs/log-row";
 import { MAX_ROWS } from "@/app/[lang]/logs/merge";
+import { nowSeconds } from "@/lib/clock";
 
 /**
  * Live tail feed: logs matching the log explorer's filters (same query params) at or after `since` (epoch ms), newest first.
  * `since` is inclusive, so callers re-ask an overlap and dedupe by `id`; equal timestamps are never lost.
  */
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams;
-  const filters = { ...parseFilters(sp), before: undefined };
+  const sp = new URLSearchParams(req.nextUrl.searchParams);
+  // Live tail follows now: an absolute window does not apply here.
+  sp.delete("from");
+  sp.delete("to");
+  const filters = { ...parseFilters(sp, await nowSeconds()), before: undefined };
   const rawSince = sp.get("since");
   const since = rawSince === null ? undefined : Number(rawSince);
   // parseFilters drops bad values silently (fine for a URL bar); an API caller should hear about them.

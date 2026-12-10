@@ -3,6 +3,7 @@ import Form from "next/form";
 import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, INSTANCE_STALE_SEC } from "@/lib/scope";
 import { serviceSource } from "@/lib/rollups";
+import { endSql, setWindow, windowParams, windowWhere, type TimeWindow } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
 import { limitsFor, RANK, status, type InstanceStatus as Status } from "../../_dashboard/instances";
@@ -30,28 +31,30 @@ export default async function Instances({
   service,
   instances,
   range,
-  seconds,
+  w,
   locale,
   dict,
 }: {
   service: string;
   instances: string[];
   range: string;
-  seconds: number;
+  w: TimeWindow;
   locale: Locale;
   dict: Dictionary;
 }) {
   const t = dict.service;
-  const params = { service, seconds };
-  const src = await serviceSource(seconds);
+  const params = { service, ...windowParams(w) };
+  const src = await serviceSource(w);
+  // Health is as of the window's end (now for a relative range).
+  const end = `toDateTime(${endSql(w)})`;
   const [traces, metrics, limits] = await Promise.all([
     query<TraceRow>(
       `SELECT ${src.instance} AS id, ${src.calls} AS n, ${src.p95Ms} AS p95,
-              ${src.errors} AS e, greatest(0, dateDiff('second', ${src.last}, now())) AS ago,
+              ${src.errors} AS e, greatest(0, dateDiff('second', ${src.last}, ${end})) AS ago,
               -- TPS over the part of the range the instance existed (a new instance is not diluted).
-              dateDiff('second', ${src.first}, now()) AS span
+              dateDiff('second', ${src.first}, ${end}) AS span
        FROM ${src.table}
-       WHERE ServiceName = {service:String} AND ${src.where} AND ${src.ts} >= now() - {seconds:UInt32}
+       WHERE ServiceName = {service:String} AND ${src.where} AND ${windowWhere(w, src.ts)}
        GROUP BY id`,
       params,
     ),
@@ -62,15 +65,15 @@ export default async function Instances({
               argMaxIf(v, ts, m IN ('jvm.memory.limit', 'v8js.memory.heap.space.size')) AS heapLimit,
               argMaxIf(v, ts, m = 'jvm.cpu.recent_utilization') AS cpu,
               countIf(m = 'jvm.cpu.recent_utilization') > 0 AS hasCpu,
-              dateDiff('second', max(ts), now()) AS ago
+              dateDiff('second', max(ts), ${end}) AS ago
        FROM (
          SELECT ${INSTANCE_COL} AS k, MetricName AS m, TimeUnix AS ts, sum(Value) AS v FROM (
            SELECT ResourceAttributes, MetricName, TimeUnix, Value FROM otel_metrics_gauge
-           WHERE ServiceName = {service:String} AND TimeUnix >= now() - {seconds:UInt32}
+           WHERE ServiceName = {service:String} AND ${windowWhere(w, "TimeUnix")}
              AND MetricName IN ('jvm.cpu.recent_utilization', 'v8js.memory.heap.used')
            UNION ALL
            SELECT ResourceAttributes, MetricName, TimeUnix, Value FROM otel_metrics_sum
-           WHERE ServiceName = {service:String} AND TimeUnix >= now() - {seconds:UInt32}
+           WHERE ServiceName = {service:String} AND ${windowWhere(w, "TimeUnix")}
              AND MetricName IN ('jvm.memory.used', 'jvm.memory.limit', 'v8js.memory.heap.space.size')
              AND (MetricName NOT LIKE 'jvm.memory.%' OR Attributes['jvm.memory.type'] = 'heap')
          ) GROUP BY k, m, ts
@@ -105,7 +108,7 @@ export default async function Instances({
     .sort((a, b) => RANK[a.status] - RANK[b.status] || (b.err ?? 0) - (a.err ?? 0) || (b.p95 ?? 0) - (a.p95 ?? 0) || a.ago - b.ago);
 
   const path = `/${locale}/services/${encodeURIComponent(service)}`;
-  const base = `${path}?range=${range}`;
+  const base = `${path}?${setWindow(new URLSearchParams({ range }), w)}`;
   const n1 = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const n0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
@@ -121,6 +124,7 @@ export default async function Instances({
     // key: remount on a new group so uncontrolled defaultChecked boxes follow soft navigations.
     <Form key={instances.join("\n")} action={path} scroll={false}>
       <input type="hidden" name="range" value={range} />
+      {[...setWindow(new URLSearchParams(), w)].map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">
           {t.instances} <span className="text-sm font-normal opacity-60">{n0.format(rows.length)}</span>
