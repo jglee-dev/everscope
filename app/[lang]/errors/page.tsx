@@ -6,11 +6,13 @@ import { query } from "@/lib/clickhouse";
 import { scopeWhere } from "@/lib/scope";
 import { RAW_TTL_SECONDS } from "@/lib/rollups";
 import {
-  BUCKET_SQL, GROUP_LIMIT, RANGES, denseBuckets, errorSearch, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams,
+  bucketSql, errorStep, GROUP_LIMIT, denseBuckets, errorSearch, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams,
 } from "@/lib/errors";
+import { setWindow, windowParams, windowStart, windowWhere } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import { NewBadge, RangeNav, ScopeChips, ServiceDot, Sparkline } from "./parts";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { errors, common } = await getDictionary();
@@ -23,18 +25,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const base = `/${locale}/errors`;
   return (
     <div className="flex flex-col gap-4">
-      <AutoRefresh seconds={30} />
       <Suspense fallback={<h1 className="text-xl font-semibold">{t.title}</h1>}>
-        {searchParams.then((sp) => {
-          const p = parseErrorParams(sp);
+        {searchParams.then(async (sp) => {
+          const p = parseErrorParams(sp, await nowSeconds());
           return (
             <>
+              {/* An absolute window does not change: nothing to refresh. */}
+              {!p.w.absolute && <AutoRefresh seconds={30} />}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                   <h1 className="text-xl font-semibold">{t.title}</h1>
                   <ScopeChips base={base} p={p} t={t} />
                 </div>
-                <RangeNav base={base} p={p} t={t} />
+                <RangeNav base={base} p={p} t={t} locale={locale} tt={dict.time} />
               </div>
               {/* Plain GET form: the view lives in the URL. */}
               <form action={base} method="get" role="search" className="flex flex-wrap items-end gap-2">
@@ -42,6 +45,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                 {p.service && <input type="hidden" name="service" value={p.service} />}
                 {p.instances.map((i) => <input key={i} type="hidden" name="instance" value={i} />)}
                 {p.sort !== "count" && <input type="hidden" name="sort" value={p.sort} />}
+                {[...setWindow(new URLSearchParams(), p.w)].map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
                 <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs sm:max-w-md">
                   <span className="opacity-70">{t.search}</span>
                   <input
@@ -62,7 +66,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                   </Link>
                 )}
               </form>
-              <Suspense key={JSON.stringify(p)} fallback={<div className="h-60 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
+              <Suspense key={errorSearch(p)} fallback={<div className="h-60 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
                 <Groups p={p} locale={locale} t={t} />
               </Suspense>
             </>
@@ -80,22 +84,22 @@ type Group = {
 };
 
 async function Groups({ p, locale, t }: { p: ErrorParams; locale: Locale; t: Dictionary["errors"] }) {
-  const { seconds, step } = RANGES[p.range];
+  const step = errorStep(p);
   const scope = scopeWhere(p);
   const params = { ...scope.params, step, ...(p.q && { q: p.q }) };
   // occ.-qualified: bare `type`/`message` would resolve to the argMax(...) aliases below (ILLEGAL_AGGREGATION).
   const qSql = p.q ? " AND (positionCaseInsensitiveUTF8(occ.type, {q:String}) > 0 OR positionCaseInsensitiveUTF8(occ.message, {q:String}) > 0)" : "";
   // Each exception event counts once; the same exception recorded on several spans of a trace shows as n > traces.
   const rows = await query<Group>(
-    `WITH ${occurrencesSql(scope.sql)}
+    `WITH ${occurrencesSql(scope.sql, windowWhere(p.w, "Timestamp"))}
      SELECT fp, any(service) AS service, argMax(type, ts) AS type, argMax(message, ts) AS message, any(location) AS location,
        any(src) AS src, count() AS n, uniqExact(TraceId) AS traces, uniqExact(instance) AS instances,
        toUnixTimestamp(min(ts)) AS first, toUnixTimestamp(max(ts)) AS last, toUnixTimestamp(now()) AS now,
-       sumMap([toUInt8(${BUCKET_SQL})], [toUInt32(1)]) AS spark,
+       sumMap([toUInt8(${bucketSql(p.w)})], [toUInt32(1)]) AS spark,
        sum(count()) OVER () AS total, count() OVER () AS groups
      FROM occ WHERE 1${qSql}
      GROUP BY fp ORDER BY ${p.sort === "recent" ? "last" : "n"} DESC, fp LIMIT {limit:UInt32}`,
-    { ...params, since: seconds, limit: GROUP_LIMIT + 1 },
+    { ...params, ...windowParams(p.w), limit: GROUP_LIMIT + 1 },
   );
   if (rows.length === 0) {
     return <p className="rounded-lg border border-black/10 py-10 text-center text-sm opacity-70 dark:border-white/10">{p.q ? t.emptyFiltered : t.empty}</p>;
@@ -110,6 +114,8 @@ async function Groups({ p, locale, t }: { p: ErrorParams; locale: Locale; t: Dic
   );
   const firstBy = new Map(firstAll.map((r) => [r.fp, r.first]));
   const now = rows[0].now;
+  // "new" = first seen inside the window.
+  const start = windowStart(p.w, now);
   const int = new Intl.NumberFormat(locale);
   const abs = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" });
   // q and sort ride along so the detail page's back link returns to this exact list.
@@ -149,7 +155,7 @@ async function Groups({ p, locale, t }: { p: ErrorParams; locale: Locale; t: Dic
           </thead>
           <tbody>
             {groups.map((g) => {
-              const isNew = (firstBy.get(g.fp) ?? g.first) >= now - RANGES[p.range].seconds;
+              const isNew = (firstBy.get(g.fp) ?? g.first) >= start;
               return (
                 <tr key={g.fp} className="border-t border-black/10 align-top hover:bg-black/[.03] dark:border-white/10 dark:hover:bg-white/[.04]">
                   <td className="max-w-[36rem] px-3 py-2">

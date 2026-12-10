@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backfillSql, mvDdl, parseBoundary, RAW_MAX_SECONDS, SERVICE_RANGES, spanSource } from "./rollups.ts";
+import { backfillSql, mvDdl, parseBoundary, RAW_MAX_SECONDS, RAW_TTL_SECONDS, SERVICE_LIMITS, SERVICE_RANGES, spanSource } from "./rollups.ts";
+import { parseWindow } from "./time-window.ts";
 import { scopeWhere } from "./scope.ts";
 
 test("spanSource: up to 1h reads raw spans, longer ranges read the rollup", () => {
@@ -27,4 +28,13 @@ test("MV and backfill split at the same boundary, and the boundary reads back", 
   // As system.tables prints it back.
   assert.equal(parseBoundary("... WHERE (SpanKind = 'Server') AND (Timestamp >= toDateTime(1764740400)) GROUP BY ..."), b);
   assert.equal(parseBoundary("CREATE MATERIALIZED VIEW x AS SELECT 1"), null);
+});
+
+test("spanSource: a window older than raw retention reads the rollup even when short", () => {
+  const NOW = 1_796_000_000;
+  const win = (age: number, seconds = 900) => parseWindow(String(NOW - age), String(NOW - age + seconds), 900, SERVICE_LIMITS, NOW);
+  assert.equal(spanSource(win(900)).rollup, false);
+  assert.equal(spanSource(win(RAW_TTL_SECONDS)).rollup, false);
+  assert.equal(spanSource(win(RAW_TTL_SECONDS + 60)).rollup, true);
+  assert.equal(spanSource(win(21600, 21600)).rollup, true);
 });

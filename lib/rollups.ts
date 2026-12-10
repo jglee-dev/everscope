@@ -3,6 +3,7 @@
 // No next/* or "@/" imports so node:test and scripts/db-migrate.ts can load it.
 import { exec, query } from "./clickhouse.ts";
 import { INSTANCE_COL } from "./scope.ts";
+import type { TimeWindow } from "./time-window.ts";
 
 export const ROLLUP_TABLE = "everscope_span_1m";
 export const ROLLUP_MV = "everscope_span_1m_mv";
@@ -10,6 +11,8 @@ export const ROLLUP_MV = "everscope_span_1m_mv";
 export const RAW_TTL_SECONDS = 72 * 3600;
 /** Ranges longer than this read the rollup; shorter ones stay on raw spans (exact and freshest). */
 export const RAW_MAX_SECONDS = 3600;
+/** Rollup retention (the table's TTL below). */
+export const ROLLUP_TTL_SECONDS = 90 * 86400;
 
 // Service detail ranges. Bucket size scales with the range so each chart has ~30-100 points;
 // rollup buckets must be whole minutes.
@@ -21,6 +24,8 @@ export const SERVICE_RANGES = {
   "7d": { seconds: 604800, step: 7200 },
 } as const;
 export type ServiceRange = keyof typeof SERVICE_RANGES;
+/** Service page and endpoints windows: up to the longest range, as far back as the rollup keeps (raw-only parts clip to 72h). */
+export const SERVICE_LIMITS = { max: SERVICE_RANGES["7d"].seconds, oldest: ROLLUP_TTL_SECONDS };
 
 // Columns keep the raw names (ServiceName, SpanName) so WHERE clauses are shared with otel_traces.
 // ORDER BY puts ts right after ServiceName: every query filters service + time range, instance/endpoint are optional.
@@ -203,12 +208,16 @@ const ROLLUP: SpanSource = {
   last: "max(ts) + 60",
 };
 
-export const spanSource = (seconds: number): SpanSource => (seconds > RAW_MAX_SECONDS ? ROLLUP : RAW);
+/** `w`: seconds ending now, or a time window; one that starts longer ago than raw retention needs the rollup even if short. */
+export function spanSource(w: number | TimeWindow): SpanSource {
+  const [seconds, age] = typeof w === "number" ? [w, w] : [w.seconds, w.now - w.from];
+  return seconds > RAW_MAX_SECONDS || age > RAW_TTL_SECONDS ? ROLLUP : RAW;
+}
 
 let rollupSeen = false;
 /** spanSource, but raw spans while the rollup table does not exist yet (setup failed or pending; raw covers 72h). */
-export async function serviceSource(seconds: number): Promise<SpanSource> {
-  const src = spanSource(seconds);
+export async function serviceSource(w: number | TimeWindow): Promise<SpanSource> {
+  const src = spanSource(w);
   if (!src.rollup || rollupSeen) return src;
   const [{ n }] = await query<{ n: number }>(
     `SELECT count() AS n FROM system.tables WHERE database = currentDatabase() AND name = {name:String}`,

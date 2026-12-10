@@ -4,11 +4,13 @@ import Link from "next/link";
 import AutoRefresh from "@/components/auto-refresh";
 import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
+import { setWindow } from "@/lib/time-window";
 import { callSearch, callSource, detailSql, formatMs, groupSql, oneGroup, parseCallParams, type CallParams } from "@/lib/calls";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale } from "@/i18n/dictionary";
 import LineChart from "../../services/[service]/_charts/line-chart";
 import { chip, errText, RangeNav, ScopeLine, StatusClasses, tableBox, td, th, type T } from "../ui";
+import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { calls, common } = await getDictionary();
@@ -27,13 +29,14 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
       data-fit-screen
       className="grid grid-cols-1 gap-4 fit:h-full fit:grid-cols-12 fit:grid-rows-[auto_auto_auto_clamp(9rem,22vh,16rem)_minmax(0,1fr)] fit:gap-3"
     >
-      <AutoRefresh seconds={30} />
       <Suspense fallback={<h1 className="text-xl font-semibold fit:col-span-12">{t.detailTitle}</h1>}>
-        {Promise.all([params, searchParams]).then(([{ id }, sp]) => {
-          const p = parseCallParams(sp);
+        {Promise.all([params, searchParams]).then(async ([{ id }, sp]) => {
+          const p = parseCallParams(sp, await nowSeconds());
           const base = `/${locale}/calls/${id}`;
           return (
             <>
+              {/* An absolute window does not change: nothing to refresh. */}
+              {!p.w.absolute && <AutoRefresh seconds={30} />}
               <div className="flex flex-wrap items-center justify-between gap-3 fit:col-span-12 fit:row-start-1">
                 <div className="flex flex-wrap items-baseline gap-x-3">
                   <h1 className="text-xl font-semibold">{t.detailTitle}</h1>
@@ -41,13 +44,13 @@ export default async function Page({ params, searchParams }: PageProps<"/[lang]/
                     {t.back}
                   </Link>
                 </div>
-                <RangeNav p={p} base={base} t={t} />
+                <RangeNav p={p} base={base} t={t} locale={locale} tt={dict.time} />
               </div>
               <div className="fit:col-span-12 fit:row-start-2">
                 <ScopeLine p={p} base={base} t={t} />
               </div>
-              <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 fit:col-span-12 fit:row-start-3 dark:bg-white/10" />}>
-                <Detail id={id} p={p} locale={locale} t={t} />
+              <Suspense key={callSearch(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 fit:col-span-12 fit:row-start-3 dark:bg-white/10" />}>
+                <Detail id={id} p={p} locale={locale} t={t} zoom={dict.time.zoomHint} />
               </Suspense>
             </>
           );
@@ -66,10 +69,10 @@ type Inst = { instance: string; n: number; total: number; avg: number; p95: numb
 type Caller = { service: string; name: string; n: number; total: number; avg: number; errors: number };
 type Sample = { time: number; ms: number; instance: string; raw: string; status: string; code: number; traceId: string };
 
-async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale: Locale; t: T }) {
+async function Detail({ id, p, locale, t, zoom }: { id: string; p: CallParams; locale: Locale; t: T; zoom: string }) {
   const src = callSource(p, true);
   const g = oneGroup(src.sql);
-  const q = detailSql(g);
+  const q = detailSql(g, p.w);
   const bind = { ...src.params, id };
   // Timed on the sample (1h / 24h): head+chart+instances 25-130ms, callers 75-300ms, samples 30-75ms.
   const [[head], chart, instances, callers, samples] = await Promise.all([
@@ -90,6 +93,11 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
       {int.format(e)} <span className="text-xs opacity-80">({pct.format(n ? e / n : 0)})</span>
     </td>
   );
+  // The service page keeps an absolute window (relative ranges differ between the pages, so they are not carried).
+  const svcHref = (instance?: string) => {
+    const q = setWindow(new URLSearchParams(instance ? { instance } : {}), p.w).toString();
+    return `/${locale}/services/${encodeURIComponent(head.service)}${q ? `?${q}` : ""}`;
+  };
   const times = chart.map((r) => r.t);
   const labels = { avg: t.avg, max: t.max };
   // Fixed height on small screens; on fit screens the chart stretches to its grid row.
@@ -103,7 +111,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
           {p.kind === "sql" ? head.label : <><b>{head.method}</b> {head.host}{head.path}</>}
         </pre>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Link href={`/${locale}/services/${encodeURIComponent(head.service)}`} className="font-medium hover:underline">
+          <Link href={svcHref()} className="font-medium hover:underline">
             {head.service}
           </Link>
           {p.kind === "sql"
@@ -128,9 +136,9 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2 fit:col-span-12 fit:row-start-4 fit:min-h-0 fit:gap-3">
-        <LineChart title={t.chartCalls} times={times} locale={locale} labels={labels} fill className={CHART}
+        <LineChart title={t.chartCalls} times={times} locale={locale} labels={labels} fill zoom={zoom} className={CHART}
           series={[{ name: t.calls, className: "stroke-blue-500", values: chart.map((r) => r.n) }]} />
-        <LineChart title={t.chartP95} times={times} locale={locale} labels={labels} fill className={CHART}
+        <LineChart title={t.chartP95} times={times} locale={locale} labels={labels} fill zoom={zoom} className={CHART}
           // Empty buckets have no latency: NaN leaves a gap instead of a drop to 0.
           series={[{ name: t.cols.p95, className: "stroke-amber-500", values: chart.map((r) => (r.n ? r.p95 : NaN)) }]} />
       </div>
@@ -157,7 +165,7 @@ async function Detail({ id, p, locale, t }: { id: string; p: CallParams; locale:
                   <tr key={r.instance} className="border-t border-black/10 dark:border-white/10">
                     <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
                       <Link
-                        href={`/${locale}/services/${encodeURIComponent(head.service)}?instance=${encodeURIComponent(r.instance)}`}
+                        href={svcHref(r.instance)}
                         className="hover:underline"
                       >
                         {r.instance || "-"}

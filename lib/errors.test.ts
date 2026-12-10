@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUCKETS, RANGES, denseBuckets, errorSearch, isGroupId, normalizeMessage, normalizeSql, occurrencesSql, parseErrorParams, relativeTime, sparkPoints,
+  BUCKETS, RANGES, bucketSql, denseBuckets, errorSearch, errorStep, isGroupId, normalizeMessage, normalizeSql, occurrencesSql, parseErrorParams, relativeTime, sparkPoints,
 } from "./errors.ts";
+
+const NOW = 1_796_000_000;
+const rel = (seconds: number) => ({ from: NOW - seconds, to: NOW, seconds, absolute: false, ignored: false, now: NOW });
 
 test("normalizeMessage: numbers, UUIDs, long hex and quoted strings become placeholders", () => {
   assert.equal(normalizeMessage("order 42 not found"), "order <n> not found");
@@ -30,17 +33,17 @@ test("occurrencesSql: both sources, bound params only, scope appended to each", 
 });
 
 test("parseErrorParams: defaults, unknown values, instance needs a service", () => {
-  assert.deepEqual(parseErrorParams({}), { service: undefined, instances: [], range: "1h", q: undefined, sort: "count" });
-  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&instance=y&q=+boom+&sort=recent"));
-  assert.deepEqual(p, { service: "a", instances: ["x", "y"], range: "6h", q: "boom", sort: "recent" });
-  assert.equal(parseErrorParams({ range: "7d", sort: "x", instance: "x" }).range, "1h");
-  assert.deepEqual(parseErrorParams({ instance: "x" }).instances, []);
+  assert.deepEqual(parseErrorParams({}, NOW), { service: undefined, instances: [], range: "1h", q: undefined, sort: "count", w: rel(3600) });
+  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&instance=y&q=+boom+&sort=recent"), NOW);
+  assert.deepEqual(p, { service: "a", instances: ["x", "y"], range: "6h", q: "boom", sort: "recent", w: rel(21600) });
+  assert.equal(parseErrorParams({ range: "7d", sort: "x", instance: "x" }, NOW).range, "1h");
+  assert.deepEqual(parseErrorParams({ instance: "x" }, NOW).instances, []);
 });
 
 test("errorSearch round-trips and drops defaults", () => {
-  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&q=boom&sort=recent"));
-  assert.deepEqual(parseErrorParams(new URLSearchParams(errorSearch(p).slice(1))), p);
-  assert.equal(errorSearch(parseErrorParams({})), "");
+  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&q=boom&sort=recent"), NOW);
+  assert.deepEqual(parseErrorParams(new URLSearchParams(errorSearch(p).slice(1)), NOW), p);
+  assert.equal(errorSearch(parseErrorParams({}, NOW)), "");
   assert.equal(errorSearch(p, { service: undefined, q: undefined, sort: "count" }), "?range=6h");
 });
 
@@ -62,4 +65,12 @@ test("relativeTime and isGroupId", () => {
   assert.ok(isGroupId("b6809a66b16f2373"));
   assert.ok(!isGroupId("B6809A66"));
   assert.ok(!isGroupId("x' OR 1"));
+});
+
+test("absolute window: kept in links, BUCKETS buckets cover it, bucketed from {to}", () => {
+  const p = parseErrorParams({ from: String(NOW - 5000), to: String(NOW - 1000) }, NOW);
+  assert.equal(p.w.absolute, true);
+  assert.equal(errorSearch(p), `?from=${NOW - 5000}&to=${NOW - 1000}`);
+  assert.ok(errorStep(p) * BUCKETS >= p.w.seconds);
+  assert.match(bucketSql(p.w), /\{to:UInt32\}/);
 });

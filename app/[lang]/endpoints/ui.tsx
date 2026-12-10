@@ -1,26 +1,34 @@
 // Pieces shared by the endpoint list and detail pages (Server Components); table styles come from the calls pages.
 import Link from "next/link";
 import { ENDPOINT_RANGES, endpointSearch, type EndpointParams, type EndpointRange } from "@/lib/endpoints";
+import { SERVICE_LIMITS } from "@/lib/rollups";
 import type { Dictionary } from "@/i18n/dictionary";
+import WindowPicker from "@/components/window-picker";
 
 export { chip, errText, tableBox, td, th } from "../calls/ui";
 export type T = Dictionary["endpoints"];
 
-/** base = the page path; every link keeps the other params. */
-export function RangeNav({ p, base, t }: { p: EndpointParams; base: string; t: T }) {
+/** base = the page path; every link keeps the other params. A range button drops an absolute window. */
+export function RangeNav({ p, base, t, locale, tt }: { p: EndpointParams; base: string; t: T; locale: string; tt: Dictionary["time"] }) {
   return (
-    <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
-      {(Object.keys(ENDPOINT_RANGES) as EndpointRange[]).map((r) => (
-        <Link
-          key={r}
-          href={`${base}${endpointSearch(p, { range: r })}`}
-          aria-current={r === p.range ? "page" : undefined}
-          className={`px-3 py-1 ${r === p.range ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
-        >
-          {t.ranges[r]}
-        </Link>
-      ))}
-    </nav>
+    <div className="flex items-center gap-2">
+      <WindowPicker w={p.w} limits={SERVICE_LIMITS} locale={locale} t={tt} />
+      <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
+        {(Object.keys(ENDPOINT_RANGES) as EndpointRange[]).map((r) => {
+          const on = r === p.range && !p.w.absolute;
+          return (
+            <Link
+              key={r}
+              href={`${base}${endpointSearch(p, { range: r, w: undefined })}`}
+              aria-current={on ? "page" : undefined}
+              className={`px-3 py-1 ${on ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
+            >
+              {t.ranges[r]}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
 

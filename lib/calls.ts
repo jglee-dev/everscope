@@ -1,6 +1,8 @@
 // SQL and outbound HTTP call analysis: URL params, the span -> call-group SQL, and the path template rule.
 // No next/* or "@/" imports so node:test can load it.
 import { INSTANCE_COL, parseScope, scopeWhere, type Scope } from "./scope.ts";
+import { RAW_TTL_SECONDS } from "./rollups.ts";
+import { fillSql, parseWindow, setWindow, startSql, windowParams, windowStep, windowWhere, type TimeWindow } from "./time-window.ts";
 
 // Raw spans only (72h TTL); buckets give each chart ~30-72 points.
 export const CALL_RANGES = {
@@ -15,19 +17,24 @@ export type CallKind = (typeof KINDS)[number];
 export const SORTS = ["total", "calls", "avg", "p95", "errors"] as const;
 export type CallSort = (typeof SORTS)[number];
 
-export type CallParams = Scope & { kind: CallKind; range: CallRange; sort: CallSort; q: string };
+export type CallParams = Scope & { kind: CallKind; range: CallRange; sort: CallSort; q: string; w: TimeWindow };
+/** Raw spans only: windows up to the longest range, inside raw retention. */
+export const CALL_LIMITS = { max: CALL_RANGES["24h"].seconds, oldest: RAW_TTL_SECONDS };
 
 type Source = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
 
-export function parseCallParams(sp: Source): CallParams {
+/** `now`: unix s (validates ?from=&to=). */
+export function parseCallParams(sp: Source, now: number): CallParams {
+  const range = pick(one(sp.range), Object.keys(CALL_RANGES) as CallRange[], "1h");
   return {
     ...parseScope(sp),
     kind: pick(one(sp.kind), KINDS, "sql"),
-    range: pick(one(sp.range), Object.keys(CALL_RANGES) as CallRange[], "1h"),
+    range,
     sort: pick(one(sp.sort), SORTS, "total"),
     q: (one(sp.q) ?? "").trim().slice(0, 200),
+    w: parseWindow(one(sp.from), one(sp.to), CALL_RANGES[range].seconds, CALL_LIMITS, now),
   };
 }
 
@@ -41,6 +48,7 @@ export function callSearch(p: CallParams, over: Partial<CallParams> = {}): strin
   if (v.q) q.set("q", v.q);
   if (v.service) q.set("service", v.service);
   for (const i of v.service ? v.instances : []) q.append("instance", i);
+  setWindow(q, v.w);
   const s = q.toString();
   return s ? `?${s}` : "";
 }
@@ -69,14 +77,14 @@ const PATH_TEMPLATE_SQL = (p: string) =>
 
 /**
  * One row per matching Client span with the columns every calls query reads. `scopeSql` is scopeWhere()'s
- * trusted fragment. Params: seconds (UInt32) plus the scope params.
+ * trusted fragment, `time` a trusted condition on Timestamp. Params: the time condition's plus the scope params.
  * Groups: SQL by (service, db system, normalizeQuery(statement)), never db.name/SpanName (random per in-memory DB);
  * HTTP by (service, method, host, path template). `id` is that key's hash, stable across requests.
  */
-export function callSpans(kind: CallKind, scopeSql: string, from = "now() - {seconds:UInt32}"): string {
+export function callSpans(kind: CallKind, scopeSql: string, time: string): string {
   const common = `Timestamp AS ts, ServiceName AS service, ${INSTANCE_COL} AS instance, Duration / 1e6 AS ms,
       TraceId, SpanId, ParentSpanId`;
-  const where = `WHERE Timestamp >= ${from} AND SpanKind = 'Client'${scopeSql}`;
+  const where = `WHERE ${time} AND SpanKind = 'Client'${scopeSql}`;
   if (kind === "sql")
     return `SELECT ${common}, StatusCode = 'Error' AS err, StatusCode AS status, 0 AS code,
       ${either("db.query.text", "db.statement")} AS stmt, ${either("db.namespace", "db.name")} AS ns,
@@ -100,12 +108,11 @@ export function callSpans(kind: CallKind, scopeSql: string, from = "now() - {sec
 }
 
 /** callSpans() for a scope, with its bound params. */
-export function callSource(p: Pick<CallParams, "kind" | "range" | "service" | "instances">, aligned = false) {
+export function callSource(p: Pick<CallParams, "kind" | "range" | "service" | "instances" | "w">, aligned = false) {
   const scope = scopeWhere(p);
-  const { seconds, step } = CALL_RANGES[p.range];
+  const step = windowStep(p.w, CALL_RANGES[p.range].step);
   // aligned: start on a chart bucket boundary (detail page) so the first bucket is complete, not a fake dip.
-  const from = aligned ? "toDateTime(intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32})" : undefined;
-  return { sql: callSpans(p.kind, scope.sql, from), params: { seconds, step, ...scope.params } };
+  return { sql: callSpans(p.kind, scope.sql, windowWhere(p.w, "Timestamp", aligned)), params: { ...windowParams(p.w), step, ...scope.params } };
 }
 
 /** ORDER BY column for each sort (whitelisted: the key is user input). */
@@ -151,11 +158,10 @@ export const oneGroup = (src: string) => `SELECT * FROM (${src}) WHERE id = {id:
  * its child, and only parent ids this group references are read, so the join stays small (as on the topology page).
  * shortcut: parents that started >60s before the window are shown as "(no parent span)", widen the margin if long transactions matter.
  */
-export const detailSql = (g: string) => ({
+export const detailSql = (g: string, w: TimeWindow) => ({
   chart: `SELECT intDiv(toUnixTimestamp(ts), {step:UInt32}) * {step:UInt32} AS t, count() AS n, quantile(0.95)(ms) AS p95
     FROM (${g}) GROUP BY t
-    ORDER BY t WITH FILL FROM intDiv(toUnixTimestamp(now()) - {seconds:UInt32}, {step:UInt32}) * {step:UInt32}
-      TO toUnixTimestamp(now()) STEP {step:UInt32}`,
+    ORDER BY t ${fillSql(w)}`,
   instances: `SELECT instance, count() AS n, sum(ms) AS total, avg(ms) AS avg, quantile(0.95)(ms) AS p95, max(ms) AS max,
       countIf(err) AS errors
     FROM (${g}) GROUP BY instance ORDER BY total DESC LIMIT 50`,
@@ -164,7 +170,7 @@ export const detailSql = (g: string) => ({
       countIf(c.err) AS errors
     FROM calls AS c LEFT JOIN (
       SELECT TraceId, SpanId, ServiceName, SpanName FROM otel_traces
-      WHERE Timestamp >= now() - {seconds:UInt32} - {step:UInt32} - 60 AND SpanId IN (SELECT ParentSpanId FROM calls)) AS p
+      WHERE Timestamp >= toDateTime(${startSql(w)} - {step:UInt32} - 60)${w.absolute ? " AND Timestamp < toDateTime({to:UInt32})" : ""} AND SpanId IN (SELECT ParentSpanId FROM calls)) AS p
     ON c.TraceId = p.TraceId AND c.ParentSpanId = p.SpanId
     GROUP BY service, name ORDER BY total DESC LIMIT 20`,
   samples: `SELECT toUnixTimestamp64Milli(ts) AS time, ms, instance, raw, status, code, TraceId AS traceId

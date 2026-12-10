@@ -2,16 +2,19 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import WindowPicker from "@/components/window-picker";
 import { query } from "@/lib/clickhouse";
 import { formatMs } from "@/lib/calls";
 import { scopeWhere } from "@/lib/scope";
 import {
-  cursorOf, parseTraceParams, STATUSES, TRACE_PAGE, TRACE_RANGES, TRACE_SORTS, traceIdOf, traceListSql, traceRanges, traceSearch,
+  cursorOf, parseTraceParams, STATUSES, TRACE_LIMITS, TRACE_PAGE, TRACE_SORTS, traceIdOf, traceListSql, traceRanges, traceSearch,
   traceWhere, type TraceParams,
 } from "@/lib/traces";
+import { setWindow, windowParams, windowWhere } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
 import { scopedHref } from "../_shell/scope-url";
+import { nowSeconds } from "@/lib/clock";
 
 type T = Dictionary["traces"];
 
@@ -30,12 +33,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     // height; the result table takes the rest and scrolls inside under a sticky header, paging stays below it.
     <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
       <Suspense fallback={<h1 className="text-xl font-semibold fit:text-lg">{t.title}</h1>}>
-        {searchParams.then((sp) => {
+        {searchParams.then(async (sp) => {
           // A trace id typed into the search box opens that trace.
           const id = traceIdOf(sp.trace);
           if (id) redirect(`${base}/${id}`);
-          const p = parseTraceParams(sp);
-          const key = JSON.stringify(p);
+          const p = parseTraceParams(sp, await nowSeconds());
+          const key = traceSearch(p);
           return (
             <>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -56,6 +59,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                     <span>{t.allServices}</span>
                   )}
                 </p>
+                <div className="ml-auto">
+                  <WindowPicker w={p.w} limits={TRACE_LIMITS} locale={locale} t={dict.time} />
+                </div>
               </div>
               <Suspense key={`f${key}`} fallback={<div className="h-16 shrink-0 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
                 <Filters p={p} locale={locale} t={t} />
@@ -80,25 +86,29 @@ async function Filters({ p, locale, t }: { p: TraceParams; locale: Locale; t: T 
   const scope = scopeWhere(p);
   const endpoints = await query<{ name: string; services: string }>(
     `SELECT SpanName AS name, arrayStringConcat(groupUniqArray(3)(ServiceName), ', ') AS services
-     FROM otel_traces WHERE Timestamp >= now() - {seconds:UInt32} AND SpanKind = 'Server'${scope.sql}
+     FROM otel_traces WHERE ${windowWhere(p.w, "Timestamp")} AND SpanKind = 'Server'${scope.sql}
      GROUP BY name ORDER BY count() DESC LIMIT 100`,
-    { seconds: TRACE_RANGES[p.range], ...scope.params },
+    { ...windowParams(p.w), ...scope.params },
   );
   if (p.endpoint && !endpoints.some((e) => e.name === p.endpoint)) endpoints.unshift({ name: p.endpoint, services: "" });
   return (
     <form action={`/${locale}/traces`} method="get" role="search" aria-label={t.filters} className="flex shrink-0 flex-wrap items-end gap-2">
       {p.service && <input type="hidden" name="service" value={p.service} />}
       {p.instances.map((i) => <input key={i} type="hidden" name="instance" value={i} />)}
+      {/* An absolute window stays for a new search; the range select is hidden meanwhile (the picker's Clear brings it back). */}
+      {[...setWindow(new URLSearchParams(p.w.absolute ? { range: p.range } : {}), p.w)].map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <label className={label}>
         <span className="opacity-70">{t.traceId}</span>
         <input name="trace" placeholder={t.traceIdPlaceholder} maxLength={32} pattern="[0-9a-fA-F]{32}" spellCheck={false} className={`${field} w-72 font-mono`} />
       </label>
-      <label className={label}>
-        <span className="opacity-70">{t.range}</span>
-        <select name="range" defaultValue={p.range} className={field}>
-          {traceRanges.map((r) => <option key={r} value={r}>{t.ranges[r]}</option>)}
-        </select>
-      </label>
+      {!p.w.absolute && (
+        <label className={label}>
+          <span className="opacity-70">{t.range}</span>
+          <select name="range" defaultValue={p.range} className={field}>
+            {traceRanges.map((r) => <option key={r} value={r}>{t.ranges[r]}</option>)}
+          </select>
+        </label>
+      )}
       <label className={`${label} min-w-0`}>
         <span className="opacity-70">{t.endpoint}</span>
         <select name="endpoint" defaultValue={p.endpoint ?? ""} className={`${field} max-w-72`}>

@@ -1,25 +1,32 @@
 import Link from "next/link";
-import { errorSearch, ranges, sparkPoints, type ErrorParams } from "@/lib/errors";
+import { ERROR_LIMITS, errorSearch, ranges, sparkPoints, type ErrorParams } from "@/lib/errors";
 import { serviceColor } from "@/lib/service-color";
 import type { Dictionary } from "@/i18n/dictionary";
+import WindowPicker from "@/components/window-picker";
 
 type T = Dictionary["errors"];
 
-/** Range buttons; `base` is the page path, the rest of the view (scope, search, sort) is kept. */
-export function RangeNav({ base, p, t }: { base: string; p: ErrorParams; t: T }) {
+/** Range buttons; `base` is the page path, the rest of the view (scope, search, sort) is kept. A range button drops an absolute window. */
+export function RangeNav({ base, p, t, locale, tt }: { base: string; p: ErrorParams; t: T; locale: string; tt: Dictionary["time"] }) {
   return (
-    <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
-      {ranges.map((r) => (
-        <Link
-          key={r}
-          href={`${base}${errorSearch(p, { range: r })}`}
-          aria-current={r === p.range ? "page" : undefined}
-          className={`px-3 py-1 ${r === p.range ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
-        >
-          {t.ranges[r]}
-        </Link>
-      ))}
-    </nav>
+    <div className="flex items-center gap-2">
+      <WindowPicker w={p.w} limits={ERROR_LIMITS} locale={locale} t={tt} />
+      <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
+        {ranges.map((r) => {
+          const on = r === p.range && !p.w.absolute;
+          return (
+            <Link
+              key={r}
+              href={`${base}${errorSearch(p, { range: r, w: undefined })}`}
+              aria-current={on ? "page" : undefined}
+              className={`px-3 py-1 ${on ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
+            >
+              {t.ranges[r]}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
 

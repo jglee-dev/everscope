@@ -1,7 +1,8 @@
 // Pieces shared by the calls list and detail pages (Server Components).
 import Link from "next/link";
-import { CALL_RANGES, callSearch, type CallParams, type CallRange } from "@/lib/calls";
+import { CALL_LIMITS, CALL_RANGES, callSearch, type CallParams, type CallRange } from "@/lib/calls";
 import type { Dictionary } from "@/i18n/dictionary";
+import WindowPicker from "@/components/window-picker";
 
 export type T = Dictionary["calls"];
 
@@ -11,21 +12,27 @@ export const tableBox = "overflow-x-auto rounded-lg border border-black/10 dark:
 export const chip = "rounded bg-black/5 px-1.5 py-0.5 text-xs dark:bg-white/10";
 export const errText = "font-semibold text-red-600 dark:text-red-400";
 
-/** base = the page path; every link keeps the other params. */
-export function RangeNav({ p, base, t }: { p: CallParams; base: string; t: T }) {
+/** base = the page path; every link keeps the other params. A range button drops an absolute window. */
+export function RangeNav({ p, base, t, locale, tt }: { p: CallParams; base: string; t: T; locale: string; tt: Dictionary["time"] }) {
   return (
-    <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
-      {(Object.keys(CALL_RANGES) as CallRange[]).map((r) => (
-        <Link
-          key={r}
-          href={`${base}${callSearch(p, { range: r })}`}
-          aria-current={r === p.range ? "page" : undefined}
-          className={`px-3 py-1 ${r === p.range ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
-        >
-          {t.ranges[r]}
-        </Link>
-      ))}
-    </nav>
+    <div className="flex items-center gap-2">
+      <WindowPicker w={p.w} limits={CALL_LIMITS} locale={locale} t={tt} />
+      <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
+        {(Object.keys(CALL_RANGES) as CallRange[]).map((r) => {
+          const on = r === p.range && !p.w.absolute;
+          return (
+            <Link
+              key={r}
+              href={`${base}${callSearch(p, { range: r, w: undefined })}`}
+              aria-current={on ? "page" : undefined}
+              className={`px-3 py-1 ${on ? "bg-black/10 font-medium dark:bg-white/15" : "opacity-70 hover:opacity-100"}`}
+            >
+              {t.ranges[r]}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
 

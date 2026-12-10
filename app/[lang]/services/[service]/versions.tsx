@@ -3,6 +3,7 @@ import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { INSTANCE_COL, scopeWhere, setInstances } from "@/lib/scope";
 import { RAW_TTL_SECONDS } from "@/lib/rollups";
+import { clipWindow, setWindow, windowParams, windowWhere, type TimeWindow } from "@/lib/time-window";
 import { compareVersions, REGRESSION, type VersionStats } from "@/lib/versions";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
@@ -10,33 +11,34 @@ import type { Dictionary } from "@/i18n/dictionary";
 const MAX_VERSIONS = 20;
 
 // Async Server Component; the service page wraps it in <Suspense>.
-// Raw spans only: the rollup has no version column, so ranges past raw retention are clipped to it.
+// Raw spans only: the rollup has no version column, so windows past raw retention are clipped to it.
 export default async function Versions({
   service,
   instances,
   range,
-  seconds,
+  w,
   locale,
   dict,
 }: {
   service: string;
   instances: string[];
   range: string;
-  seconds: number;
+  w: TimeWindow;
   locale: Locale;
   dict: Dictionary;
 }) {
   const t = dict.service;
   const scope = scopeWhere({ instances });
+  const raw = clipWindow(w, RAW_TTL_SECONDS);
   const stats = await query<VersionStats>(
     `SELECT ResourceAttributes['service.version'] AS version, count() AS n, countIf(StatusCode = 'Error') AS errors,
             avg(Duration) / 1e6 AS avg, quantile(0.95)(Duration) / 1e6 AS p95,
             toUnixTimestamp(min(Timestamp)) AS first, toUnixTimestamp(max(Timestamp)) AS last,
             arraySort(groupUniqArray(${INSTANCE_COL})) AS instances
      FROM otel_traces
-     WHERE ServiceName = {service:String} AND SpanKind = 'Server' AND Timestamp >= now() - {seconds:UInt32}${scope.sql}
+     WHERE ServiceName = {service:String} AND SpanKind = 'Server' AND ${windowWhere(raw, "Timestamp")}${scope.sql}
      GROUP BY version ORDER BY last DESC LIMIT {limit:UInt32}`,
-    { service, seconds: Math.min(seconds, RAW_TTL_SECONDS), limit: MAX_VERSIONS, ...scope.params },
+    { service, ...windowParams(raw), limit: MAX_VERSIONS, ...scope.params },
   );
   if (stats.length === 0) return null; // no traffic: the charts already say "no data"
 
@@ -47,9 +49,9 @@ export default async function Versions({
   const pct = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const signedPct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero" });
   const signed = new Intl.NumberFormat(locale, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
-  // 24h+ ranges can span days, so add the date (as recent-logs does).
+  // A window starting a day or more ago can span days, so add the date (as recent-logs does).
   const time = new Intl.DateTimeFormat(locale, {
-    ...(seconds >= 86400 && { month: "numeric", day: "numeric" }),
+    ...(w.now - w.from >= 86400 && { month: "numeric", day: "numeric" }),
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -100,7 +102,7 @@ export default async function Versions({
                       <td className="px-3 py-2 font-mono text-xs">
                         {ids.length > 0 ? (
                           <Link
-                            href={`${path}?${setInstances(new URLSearchParams({ range }), ids)}`}
+                            href={`${path}?${setWindow(setInstances(new URLSearchParams({ range }), ids), w)}`}
                             title={t.showVersionInstances.replace("{v}", label)}
                             className="text-sky-600 hover:underline dark:text-sky-400"
                           >

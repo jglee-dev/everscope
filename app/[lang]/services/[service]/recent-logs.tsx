@@ -2,6 +2,8 @@ import Link from "next/link";
 import { query } from "@/lib/clickhouse";
 import { scopeWhere, setInstances } from "@/lib/scope";
 import { RANGES as LOG_RANGES } from "@/lib/logs";
+import { RAW_TTL_SECONDS } from "@/lib/rollups";
+import { clipWindow, setWindow, windowParams, windowWhere, type TimeWindow } from "@/lib/time-window";
 import { levelClass, levelOf, minSeverity } from "@/lib/severity";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionary";
@@ -13,30 +15,31 @@ export default async function RecentLogs({
   service,
   instances,
   range,
-  seconds,
+  w,
   locale,
   dict,
 }: {
   service: string;
   instances: string[];
   range: string; // log explorer range when it has one (it stops at 24h)
-  seconds: number;
+  w: TimeWindow;
   locale: Locale;
   dict: Dictionary;
 }) {
   const t = dict.service;
   const scope = scopeWhere({ instances });
+  const raw = clipWindow(w, RAW_TTL_SECONDS);
   const rows = await query<Row>(
     `SELECT toUnixTimestamp64Milli(Timestamp) AS t, SeverityNumber AS sev, TraceId AS traceId, Body AS body
      FROM otel_logs
      WHERE ServiceName = {service:String} AND SeverityNumber >= {min:UInt8}
-       AND Timestamp >= now() - INTERVAL {seconds:UInt32} SECOND${scope.sql}
+       AND ${windowWhere(raw, "Timestamp")}${scope.sql}
      ORDER BY Timestamp DESC LIMIT 10`,
-    { service, min: minSeverity.warn, seconds, ...scope.params },
+    { service, min: minSeverity.warn, ...windowParams(raw), ...scope.params },
   );
-  // 24h/7d can show earlier days' lines, so add the date.
+  // A window starting a day or more ago can show earlier days' lines, so add the date.
   const time = new Intl.DateTimeFormat(locale, {
-    ...(seconds >= 86400 && { month: "numeric", day: "numeric" }),
+    ...(w.now - w.from >= 86400 && { month: "numeric", day: "numeric" }),
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -48,7 +51,7 @@ export default async function RecentLogs({
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">{t.recentLogs}</h2>
         <Link
-          href={`/${locale}/logs?${setInstances(new URLSearchParams({ service, level: "warn", range: range in LOG_RANGES ? range : "24h" }), instances)}`}
+          href={`/${locale}/logs?${setWindow(setInstances(new URLSearchParams({ service, level: "warn", range: range in LOG_RANGES ? range : "24h" }), instances), w)}`}
           className="text-sm text-sky-600 dark:text-sky-400 hover:underline"
         >
           {t.viewAllLogs}
@@ -61,7 +64,7 @@ export default async function RecentLogs({
           <table className="w-full table-fixed text-sm">
             <thead className="bg-black/5 dark:bg-white/5">
               <tr>
-                <th className={`${seconds >= 86400 ? "w-36" : "w-24"} px-3 py-2 font-medium text-left`}>{t.time}</th>
+                <th className={`${w.now - w.from >= 86400 ? "w-36" : "w-24"} px-3 py-2 font-medium text-left`}>{t.time}</th>
                 <th className="w-20 px-3 py-2 font-medium text-left">{t.level}</th>
                 <th className="px-3 py-2 font-medium text-left">{t.message}</th>
               </tr>
