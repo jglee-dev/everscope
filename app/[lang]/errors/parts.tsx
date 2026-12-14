@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ERROR_LIMITS, errorSearch, ranges, sparkPoints, type ErrorParams } from "@/lib/errors";
+import { ERROR_LIMITS, errorSearch, ranges, sparkPoints, STATUS_FILTERS, type ErrorParams, type ErrorState } from "@/lib/errors";
 import { serviceColor } from "@/lib/service-color";
 import type { Dictionary } from "@/i18n/dictionary";
 import WindowPicker from "@/components/window-picker";
@@ -85,5 +85,38 @@ export function Sparkline({ counts }: { counts: number[] }) {
     <svg width="96" height="20" viewBox="0 0 96 20" aria-hidden="true" className="overflow-visible">
       <polyline points={sparkPoints(counts, 96, 20)} fill="none" strokeWidth="1.25" strokeLinejoin="round" className="stroke-red-500 dark:stroke-red-400" />
     </svg>
+  );
+}
+
+const STATE_CLASS: Record<ErrorState, string> = {
+  open: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200",
+  resolved: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200",
+  regressed: "bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-200",
+  ignored: "bg-black/10 text-black/70 dark:bg-white/15 dark:text-white/70",
+};
+
+export function StatusBadge({ state, t }: { state: ErrorState; t: T }) {
+  return (
+    <span title={state === "regressed" ? t.regressedHint : undefined} className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${STATE_CLASS[state]}`}>
+      {t.states[state]}
+    </span>
+  );
+}
+
+/** ?status= tabs on the list; the rest of the view is kept. */
+export function StatusNav({ base, p, t }: { base: string; p: ErrorParams; t: T }) {
+  return (
+    <nav aria-label={t.statusCol} className="flex gap-1 text-sm">
+      {STATUS_FILTERS.map((f) => (
+        <Link
+          key={f}
+          href={`${base}${errorSearch(p, { status: f })}`}
+          aria-current={f === p.status ? "page" : undefined}
+          className={`border-b-2 px-2 py-1 ${f === p.status ? "border-sky-500 font-medium" : "border-transparent opacity-70 hover:opacity-100"}`}
+        >
+          {t.filters[f]}
+        </Link>
+      ))}
+    </nav>
   );
 }

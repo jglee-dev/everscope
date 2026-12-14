@@ -15,7 +15,7 @@ import { saveAlertRule } from "./actions";
 
 type T = Dictionary["alertsPage"];
 // Rules with an on/off switch (slo_burn follows the mute only).
-const TOGGLES = ["service_critical", "instance_down"] as const;
+const TOGGLES = ["service_critical", "instance_down", "error_regressed"] as const;
 
 export async function generateMetadata(): Promise<Metadata> {
   const { alertsPage, common } = await getDictionary();
@@ -136,6 +136,9 @@ async function RuleTable({ locale, t, readOnly }: { locale: Locale; t: T; readOn
                   </td>
                   <td className={td}>
                     <input form={id} name="instanceDown" type="checkbox" defaultChecked={r?.instanceDown ?? true} aria-label={label(on("instance_down"))} className="size-4" />
+                  </td>
+                  <td className={td}>
+                    <input form={id} name="errorRegressed" type="checkbox" defaultChecked={r?.errorRegressed ?? true} aria-label={label(on("error_regressed"))} className="size-4" />
                   </td>
                   <td className={td}>
                     <div className="flex flex-col gap-1">

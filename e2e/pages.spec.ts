@@ -2,6 +2,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import * as alertsPage from "../i18n/alerts-page.ts";
 import * as common from "../i18n/common.ts";
+import * as errors from "../i18n/errors.ts";
 import * as logs from "../i18n/logs.ts";
 import * as slo from "../i18n/slo.ts";
 import * as time from "../i18n/time.ts";
@@ -19,6 +20,9 @@ const PAGES = [
   "/traces",
   "/endpoints",
   "/errors",
+  "/errors?status=resolved",
+  "/errors?status=ignored",
+  "/errors?status=all",
   "/calls?kind=sql",
   "/calls?kind=http",
   "/logs",
@@ -137,6 +141,20 @@ for (const role of ["admin", "viewer"] as const) {
           }
         });
       }
+      // Error triage controls on the first error group's page (read-only here: nothing is clicked).
+      test(`/${lang}/errors/<id> admin controls`, async ({ page }) => {
+        await visit(page, `/${lang}/errors?status=all`, lang);
+        const link = page.locator(`main a[href^="/${lang}/errors/"]`).first();
+        const href = (await link.count()) ? await link.getAttribute("href") : null;
+        test.skip(!href, "no error groups to open");
+        await visit(page, href!, lang);
+        const control = page.getByRole("button", { name: errors[lang].ops.assign, exact: true });
+        if (role === "admin") await expect(control).toBeVisible();
+        else {
+          await expect(control).toHaveCount(0);
+          await expect(page.getByText(users[lang].readOnly)).toBeVisible();
+        }
+      });
       if (role === "viewer") for (const path of PAGES) test(`/${lang}${path} loads`, ({ page }) => visit(page, `/${lang}${path}`, lang));
     }
   });

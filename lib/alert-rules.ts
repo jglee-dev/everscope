@@ -20,6 +20,8 @@ export async function ensureAlertTables(): Promise<void> {
   if (ready) return;
   await exec(ALERTS_DDL);
   await exec(RULES_DDL);
+  // Added later: rows saved before it keep the rule on.
+  await exec("ALTER TABLE everscope_alert_rules ADD COLUMN IF NOT EXISTS error_regressed Bool DEFAULT true AFTER instance_down");
   ready = true;
 }
 
@@ -28,14 +30,14 @@ export const FOREVER = 4102444800;
 
 export type RuleRow = {
   service: string; errorPct: number | null; p95: number | null; minSample: number | null;
-  serviceCritical: boolean; instanceDown: boolean; mutedUntil: number; updated: number; updatedBy: string;
+  serviceCritical: boolean; instanceDown: boolean; errorRegressed: boolean; mutedUntil: number; updated: number; updatedBy: string;
   /** Muted now, by ClickHouse's clock. */
   muted: boolean;
 };
 
 export const RULES_SQL = `
 SELECT service, error_pct AS errorPct, p95, min_sample AS minSample, service_critical AS serviceCritical, instance_down AS instanceDown,
-  toUnixTimestamp(muted_until) AS mutedUntil, toBool(muted_until > now()) AS muted, toUnixTimestamp64Milli(updated) AS updated, updated_by AS updatedBy
+  error_regressed AS errorRegressed, toUnixTimestamp(muted_until) AS mutedUntil, toBool(muted_until > now()) AS muted, toUnixTimestamp64Milli(updated) AS updated, updated_by AS updatedBy
 FROM everscope_alert_rules FINAL
 ORDER BY service
 LIMIT 10000`;
@@ -64,6 +66,7 @@ export function toSettings(rows: RuleRow[]): Map<string, RuleSettings> {
         minSample: r.minSample ?? DEFAULT_RULES.minSample,
         serviceCritical: r.serviceCritical,
         instanceDown: r.instanceDown,
+        errorRegressed: r.errorRegressed,
         mutedUntil: r.mutedUntil,
       },
     ]),
@@ -85,7 +88,7 @@ const MUTE_SQL: Record<Mute, string> = {
 
 export type RuleInput = {
   service: string; errorPct: number | null; p95: number | null; minSample: number | null;
-  serviceCritical: boolean; instanceDown: boolean; mute: Mute;
+  serviceCritical: boolean; instanceDown: boolean; errorRegressed: boolean; mute: Mute;
 };
 export type RuleError = "service" | "errorPct" | "p95" | "minSample" | "mute";
 
@@ -113,7 +116,8 @@ export function parseRuleForm(form: { get(k: string): unknown }): { ok: true; va
   if (!(MUTES as readonly string[]).includes(mute)) return { ok: false, error: "mute" };
   return {
     ok: true,
-    value: { service, errorPct, p95, minSample, serviceCritical: form.get("serviceCritical") === "on", instanceDown: form.get("instanceDown") === "on", mute: mute as Mute },
+    value: { service, errorPct, p95, minSample, serviceCritical: form.get("serviceCritical") === "on", instanceDown: form.get("instanceDown") === "on",
+      errorRegressed: form.get("errorRegressed") === "on", mute: mute as Mute },
   };
 }
 
@@ -121,9 +125,9 @@ export function parseRuleForm(form: { get(k: string): unknown }): { ok: true; va
 export function saveRuleSql(v: RuleInput, user: string): { sql: string; params: Record<string, Param> } {
   const nullable = (n: number | null): Param => n ?? "\\N"; // \N = NULL in ClickHouse query parameters
   return {
-    sql: `INSERT INTO everscope_alert_rules (service, error_pct, p95, min_sample, service_critical, instance_down, muted_until, updated, updated_by)
+    sql: `INSERT INTO everscope_alert_rules (service, error_pct, p95, min_sample, service_critical, instance_down, error_regressed, muted_until, updated, updated_by)
       SELECT {service:String}, {errorPct:Nullable(Float64)}, {p95:Nullable(Float64)}, {minSample:Nullable(UInt32)},
-        {serviceCritical:UInt8}, {instanceDown:UInt8}, ${MUTE_SQL[v.mute]}, now64(3), {user:String}`,
+        {serviceCritical:UInt8}, {instanceDown:UInt8}, {errorRegressed:UInt8}, ${MUTE_SQL[v.mute]}, now64(3), {user:String}`,
     params: {
       service: v.service,
       errorPct: nullable(v.errorPct),
@@ -131,6 +135,7 @@ export function saveRuleSql(v: RuleInput, user: string): { sql: string; params: 
       minSample: nullable(v.minSample),
       serviceCritical: Number(v.serviceCritical),
       instanceDown: Number(v.instanceDown),
+      errorRegressed: Number(v.errorRegressed),
       user,
     },
   };

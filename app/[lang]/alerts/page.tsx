@@ -6,7 +6,7 @@ import FitPanel, { FIT_FIRST } from "@/components/fit-panel";
 import { query } from "@/lib/clickhouse";
 import { ALERT_RANGES, alertSearch, EPISODE_LIMIT, episodesSql, FIRING_LIMIT, firingSql, parseAlertParams, RULES, summarySql, type AlertParams, type AlertRange, type Episode } from "@/lib/alert-history";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
-import { DEFAULT_RULES, formatDuration, ruleState, sloIdOf, type Rule } from "@/lib/alerts";
+import { DEFAULT_RULES, formatDuration, ruleState, keyIdOf, type Rule } from "@/lib/alerts";
 import { INSTANCE_STALE_SEC } from "@/lib/scope";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
@@ -164,8 +164,13 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                           {t.serviceLink}
                         </Link>
                         {a.rule === "slo_burn" && (
-                          <Link href={`/${locale}/slo/${encodeURIComponent(sloIdOf(a.key))}`} className={link}>
+                          <Link href={`/${locale}/slo/${encodeURIComponent(keyIdOf(a.key))}`} className={link}>
                             {t.sloLink}
+                          </Link>
+                        )}
+                        {a.rule === "error_regressed" && (
+                          <Link href={`/${locale}/errors/${encodeURIComponent(keyIdOf(a.key))}`} className={link}>
+                            {t.errorLink}
                           </Link>
                         )}
                         {a.rule === "service_critical" && (
@@ -226,7 +231,15 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                         {closed(a) && <span className="ml-1.5 rounded bg-amber-100 px-1.5 text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{t.closed}</span>}
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap tabular-nums">{dur((a.stop || a.now) - a.start)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{t.rules[a.rule]}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {a.rule === "error_regressed" ? (
+                          <Link href={`/${locale}/errors/${encodeURIComponent(keyIdOf(a.key))}`} className="hover:underline">
+                            {t.rules[a.rule]}
+                          </Link>
+                        ) : (
+                          t.rules[a.rule]
+                        )}
+                      </td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         <Link href={svcHref(a)} className="hover:underline">
                           {a.service}

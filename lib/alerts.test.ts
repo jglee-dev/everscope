@@ -109,6 +109,31 @@ test("evaluate fires slo_burn on a fast burn in both windows and resolves when i
   assert.equal(card.attachments[0].content.actions[0].url, "https://apm.example.com/en/slo/0123456789abcdef");
 });
 
+test("evaluate fires error_regressed once per resolved group seen again, and resolves when re-resolved, reopened or ignored", () => {
+  const g = { id: "b6809a66b16f2373", service: "api", status: "resolved" as const, resolvedAt: 1000, last: 2000, type: "IllegalStateException", ago: 30 };
+  const [a] = evaluate([], [], [], undefined, 0, undefined, [g]);
+  assert.equal(a.key, "error_regressed|api|b6809a66b16f2373");
+  assert.equal(a.state, "firing");
+  assert.deepEqual(evaluate([], [], [], undefined, 0, undefined, [{ ...g, last: 900 }]), [], "nothing after the resolve");
+  assert.deepEqual(evaluate([], [], [], undefined, 0, undefined, [{ ...g, last: 0 }]), [], "no occurrence in raw retention");
+  assert.deepEqual(evaluate([], [], [], new Map([["api", { ...DEFAULT_RULES, errorRegressed: false }]]), 0, undefined, [g]), [], "rule off");
+  assert.deepEqual(evaluate([], [], [], new Map([["api", { ...DEFAULT_RULES, mutedUntil: 10 }]]), 0, undefined, [g]), [], "muted");
+
+  const prev = [firing("error_regressed|api|b6809a66b16f2373", "error_regressed")];
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, undefined, [g]), [], "already firing");
+  assert.equal(evaluate([], [], prev, undefined, 0, undefined, [{ ...g, resolvedAt: 3000 }])[0].state, "resolved", "resolved again");
+  assert.equal(evaluate([], [], prev, undefined, 0, undefined, [])[0].state, "resolved", "reopened or ignored: no longer listed");
+  const [gone] = evaluate([], [], [{ ...prev[0], fired: "type=IllegalStateException last=30s" }], undefined, 0, undefined, []);
+  assert.equal(header(buildCard(gone, { locale: "ko", baseUrl: "http://x" })).text, "[해소] 에러 재발: api / IllegalStateException", "type kept from the FIRING summary");
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, undefined, undefined), [], "unreadable: left open");
+
+  const card = buildCard(a, { locale: "ko", baseUrl: "https://apm.example.com" });
+  assert.equal(header(card).text, "[발생] 에러 재발: api / IllegalStateException");
+  assert.ok(JSON.stringify(card).includes("해결됨으로 표시한 뒤 다시 발생"));
+  assert.equal(card.attachments[0].content.actions[0].url, "https://apm.example.com/ko/errors/b6809a66b16f2373");
+  assert.equal(header(buildCard(a, { locale: "en", baseUrl: "http://x" })).text, "[FIRING] Error regressed: api / IllegalStateException");
+});
+
 test("formatDuration", () => {
   const t = { hour: "{h}h {m}m", min: "{m}m {s}s", sec: "{s}s" };
   assert.deepEqual([formatDuration(-1, t), formatDuration(59.6, t), formatDuration(125, t), formatDuration(3725, t)], ["0s", "1m 0s", "2m 5s", "1h 2m"]);

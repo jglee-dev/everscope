@@ -12,10 +12,10 @@ const form = (o: Record<string, string>) => {
 test("parseRuleForm: empty thresholds mean the default, unchecked boxes are off", () => {
   assert.deepEqual(parseRuleForm(form({ service: " api ", errorPct: "", p95: "", minSample: "" })), {
     ok: true,
-    value: { service: "api", errorPct: null, p95: null, minSample: null, serviceCritical: false, instanceDown: false, mute: "keep" },
+    value: { service: "api", errorPct: null, p95: null, minSample: null, serviceCritical: false, instanceDown: false, errorRegressed: false, mute: "keep" },
   });
-  const r = parseRuleForm(form({ service: "api", errorPct: "2.5", p95: "1500", minSample: "50", serviceCritical: "on", instanceDown: "on", mute: "4h" }));
-  assert.deepEqual(r, { ok: true, value: { service: "api", errorPct: 2.5, p95: 1500, minSample: 50, serviceCritical: true, instanceDown: true, mute: "4h" } });
+  const r = parseRuleForm(form({ service: "api", errorPct: "2.5", p95: "1500", minSample: "50", serviceCritical: "on", instanceDown: "on", errorRegressed: "on", mute: "4h" }));
+  assert.deepEqual(r, { ok: true, value: { service: "api", errorPct: 2.5, p95: 1500, minSample: 50, serviceCritical: true, instanceDown: true, errorRegressed: true, mute: "4h" } });
 });
 
 test("parseRuleForm rejects out-of-range or malformed input", () => {
@@ -38,12 +38,12 @@ test("parseRuleForm rejects out-of-range or malformed input", () => {
 });
 
 test("saveRuleSql binds every value and only whitelisted mute SQL", () => {
-  const { sql, params } = saveRuleSql({ service: "a'b", errorPct: null, p95: 10, minSample: null, serviceCritical: true, instanceDown: false, mute: "forever" }, "kim");
+  const { sql, params } = saveRuleSql({ service: "a'b", errorPct: null, p95: 10, minSample: null, serviceCritical: true, instanceDown: false, errorRegressed: true, mute: "forever" }, "kim");
   assert.ok(!sql.includes("a'b") && !sql.includes("kim"));
-  assert.deepEqual(params, { service: "a'b", errorPct: "\\N", p95: 10, minSample: "\\N", serviceCritical: 1, instanceDown: 0, user: "kim" });
+  assert.deepEqual(params, { service: "a'b", errorPct: "\\N", p95: 10, minSample: "\\N", serviceCritical: 1, instanceDown: 0, errorRegressed: 1, user: "kim" });
 });
 
 test("toSettings fills defaults for missing overrides", () => {
-  const row: RuleRow = { service: "api", errorPct: null, p95: 900, minSample: null, serviceCritical: true, instanceDown: false, mutedUntil: 5, muted: false, updated: 0, updatedBy: "kim" };
-  assert.deepEqual(toSettings([row]).get("api"), { ...DEFAULT_RULES, p95: 900, instanceDown: false, mutedUntil: 5 });
+  const row: RuleRow = { service: "api", errorPct: null, p95: 900, minSample: null, serviceCritical: true, instanceDown: false, errorRegressed: false, mutedUntil: 5, muted: false, updated: 0, updatedBy: "kim" };
+  assert.deepEqual(toSettings([row]).get("api"), { ...DEFAULT_RULES, p95: 900, instanceDown: false, errorRegressed: false, mutedUntil: 5 });
 });

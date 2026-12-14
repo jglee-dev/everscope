@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUCKETS, RANGES, bucketSql, denseBuckets, errorSearch, errorStep, isGroupId, normalizeMessage, normalizeSql, occurrencesSql, parseErrorParams, relativeTime, sparkPoints,
+  BUCKETS, RANGES, STATUS_FILTER_SQL, bucketSql, denseBuckets, errorSearch, errorState, errorStep, isGroupId, normalizeMessage, normalizeSql, occurrencesSql, parseErrorParams, relativeTime, sparkPoints, stateSql,
 } from "./errors.ts";
 
 const NOW = 1_796_000_000;
@@ -33,18 +33,20 @@ test("occurrencesSql: both sources, bound params only, scope appended to each", 
 });
 
 test("parseErrorParams: defaults, unknown values, instance needs a service", () => {
-  assert.deepEqual(parseErrorParams({}, NOW), { service: undefined, instances: [], range: "1h", q: undefined, sort: "count", w: rel(3600) });
-  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&instance=y&q=+boom+&sort=recent"), NOW);
-  assert.deepEqual(p, { service: "a", instances: ["x", "y"], range: "6h", q: "boom", sort: "recent", w: rel(21600) });
+  assert.deepEqual(parseErrorParams({}, NOW), { service: undefined, instances: [], range: "1h", q: undefined, sort: "count", status: "active", w: rel(3600) });
+  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&instance=y&q=+boom+&sort=recent&status=ignored"), NOW);
+  assert.deepEqual(p, { service: "a", instances: ["x", "y"], range: "6h", q: "boom", sort: "recent", status: "ignored", w: rel(21600) });
+  assert.equal(parseErrorParams({ status: "open" }, NOW).status, "active");
   assert.equal(parseErrorParams({ range: "7d", sort: "x", instance: "x" }, NOW).range, "1h");
   assert.deepEqual(parseErrorParams({ instance: "x" }, NOW).instances, []);
 });
 
 test("errorSearch round-trips and drops defaults", () => {
-  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&q=boom&sort=recent"), NOW);
+  const p = parseErrorParams(new URLSearchParams("range=6h&service=a&instance=x&q=boom&sort=recent&status=all"), NOW);
   assert.deepEqual(parseErrorParams(new URLSearchParams(errorSearch(p).slice(1)), NOW), p);
   assert.equal(errorSearch(parseErrorParams({}, NOW)), "");
-  assert.equal(errorSearch(p, { service: undefined, q: undefined, sort: "count" }), "?range=6h");
+  assert.equal(errorSearch(p, { service: undefined, q: undefined, sort: "count" }), "?range=6h&status=all");
+  assert.equal(errorSearch(p, { service: undefined, q: undefined, sort: "count", status: "active" }), "?range=6h");
 });
 
 test("RANGES: BUCKETS buckets each", () => {
@@ -73,4 +75,15 @@ test("absolute window: kept in links, BUCKETS buckets cover it, bucketed from {t
   assert.equal(errorSearch(p), `?from=${NOW - 5000}&to=${NOW - 1000}`);
   assert.ok(errorStep(p) * BUCKETS >= p.w.seconds);
   assert.match(bucketSql(p.w), /\{to:UInt32\}/);
+});
+
+test("errorState: no row = open, regressed = resolved and seen again after resolvedAt; stateSql mirrors it", () => {
+  assert.equal(errorState("", 0, 100), "open");
+  assert.equal(errorState("open", 0, 100), "open");
+  assert.equal(errorState("ignored", 0, 100), "ignored");
+  assert.equal(errorState("resolved", 100, 100), "resolved");
+  assert.equal(errorState("resolved", 100, 50), "resolved");
+  assert.equal(errorState("resolved", 100, 101), "regressed");
+  assert.equal(stateSql("s", "r", "l"), "multiIf(s = 'ignored', 'ignored', s = 'resolved', if(l > r, 'regressed', 'resolved'), 'open')");
+  assert.equal(STATUS_FILTER_SQL.active, "state IN ('open', 'regressed')");
 });
