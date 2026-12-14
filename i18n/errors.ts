@@ -54,6 +54,26 @@ export const en = {
   message: "Message",
   openTrace: "Open trace",
   trace: "Trace",
+  // triage
+  statusCol: "Status",
+  assignee: "Assignee",
+  unassigned: "Unassigned",
+  states: { open: "Open", resolved: "Resolved", regressed: "Regressed", ignored: "Ignored" },
+  regressedHint: "Marked resolved, but it occurred again since",
+  filters: { active: "Unresolved", resolved: "Resolved", ignored: "Ignored", all: "All" },
+  emptyStatus: "No errors with this status in this range.",
+  ops: { resolved: "Resolve", ignored: "Ignore", open: "Reopen", assign: "Assign" },
+  history: "Status history",
+  noHistory: "No status changes yet.",
+  // {t} = time, {user} = who
+  by: "{t} by {user}",
+  saved: "Status saved.",
+  formErrors: {
+    id: "Invalid error group.",
+    service: "The error group has no service.",
+    op: "Unknown action.",
+    assignee: "The assignee must be an enabled user.",
+  },
 };
 
 export const ko: typeof en = {
@@ -107,4 +127,22 @@ export const ko: typeof en = {
   message: "메시지",
   openTrace: "트레이스 열기",
   trace: "트레이스",
+  statusCol: "상태",
+  assignee: "담당자",
+  unassigned: "담당자 없음",
+  states: { open: "열림", resolved: "해결됨", regressed: "재발", ignored: "무시" },
+  regressedHint: "해결됨으로 표시했지만 이후 다시 발생했습니다",
+  filters: { active: "미해결", resolved: "해결됨", ignored: "무시", all: "전체" },
+  emptyStatus: "이 기간에 해당 상태의 에러가 없습니다.",
+  ops: { resolved: "해결", ignored: "무시", open: "다시 열기", assign: "담당자 지정" },
+  history: "상태 변경 이력",
+  noHistory: "아직 상태 변경 이력이 없습니다.",
+  by: "{t} · {user}",
+  saved: "상태를 저장했습니다.",
+  formErrors: {
+    id: "잘못된 에러 그룹입니다.",
+    service: "에러 그룹에 서비스 정보가 없습니다.",
+    op: "알 수 없는 작업입니다.",
+    assignee: "담당자는 사용 중인 사용자여야 합니다.",
+  },
 };

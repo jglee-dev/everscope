@@ -7,11 +7,15 @@ import LineChart from "@/app/[lang]/services/[service]/_charts/line-chart";
 import { query } from "@/lib/clickhouse";
 import { scopeWhere } from "@/lib/scope";
 import { RAW_TTL_SECONDS } from "@/lib/rollups";
-import { BUCKETS, bucketSql, denseBuckets, errorSearch, errorStep, isGroupId, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams } from "@/lib/errors";
+import { BUCKETS, bucketSql, denseBuckets, errorSearch, errorState, errorStep, isGroupId, occurrencesSql, parseErrorParams, relativeTime, type ErrorParams } from "@/lib/errors";
+import { ensureErrorStatusTable, loadStatusHistory, type StatusError } from "@/lib/error-status";
+import { currentAccount } from "@/lib/auth/current-user";
+import { listUsers } from "@/lib/auth/users";
 import { setWindow, startSql, windowParams, windowStart, windowWhere } from "@/lib/time-window";
 import type { Locale } from "@/i18n/config";
 import { getDictionary, getLocale, type Dictionary } from "@/i18n/dictionary";
-import { NewBadge, RangeNav, ScopeChips, ServiceDot } from "../parts";
+import { NewBadge, RangeNav, ScopeChips, ServiceDot, StatusBadge } from "../parts";
+import { saveErrorStatus } from "./actions";
 import { nowSeconds } from "@/lib/clock";
 
 type T = Dictionary["errors"];
@@ -38,6 +42,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           // q and sort are not used here; they are kept so the back link returns to the same list.
           const p = parseErrorParams(sp, await nowSeconds());
           const base = `/${locale}/errors/${id}`;
+          const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+          const error = one(sp.error) as StatusError | undefined;
           return (
             <>
               {/* An absolute window does not change: nothing to refresh. */}
@@ -49,11 +55,17 @@ export default async function Page({ params, searchParams }: { params: Promise<{
                     {t.back}
                   </Link>
                   <ScopeChips base={base} p={p} t={t} />
+                  {/* ?saved / ?error after the triage form posts back. */}
+                  {error && Object.hasOwn(t.formErrors, error) ? (
+                    <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{t.formErrors[error]}</p>
+                  ) : (
+                    one(sp.saved) && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">{t.saved}</p>
+                  )}
                 </div>
                 <RangeNav base={base} p={p} t={t} locale={locale} tt={dict.time} />
               </div>
               <Suspense key={errorSearch(p)} fallback={<div className="h-60 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
-                <Detail id={id.toLowerCase()} p={p} locale={locale} t={t} zoom={dict.time.zoomHint} />
+                <Detail id={id.toLowerCase()} p={p} locale={locale} t={t} zoom={dict.time.zoomHint} readOnly={dict.users.readOnly} />
               </Suspense>
             </>
           );
@@ -70,7 +82,7 @@ type Head = {
 type Recent = { ms: number; instance: string; version: string; SpanName: string; message: string; TraceId: string };
 type Sample = { stack: string; status: string; message: string; attrs: Record<string, string> };
 
-async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; locale: Locale; t: T; zoom: string }) {
+async function Detail({ id, p, locale, t, zoom, readOnly }: { id: string; p: ErrorParams; locale: Locale; t: T; zoom: string; readOnly: string }) {
   const notFound = (
     <div className="space-y-2 rounded-lg border border-black/10 p-8 text-center dark:border-white/10">
       <p className="font-medium">{t.notFound}</p>
@@ -85,7 +97,8 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
   // Whole raw retention (version history, first seen), whatever the window.
   const ALL = `WITH ${occurrencesSql(scope.sql)}`;
   const args = { ...scope.params, fp: id, ...windowParams(p.w) };
-  const [[head], byInstance, byVersion, byEndpoint, recent, [sample], [firstAll]] = await Promise.all([
+  await ensureErrorStatusTable();
+  const [[head], byInstance, byVersion, byEndpoint, recent, [sample], [firstAll], history, users] = await Promise.all([
     query<Head>(
       `${W} SELECT any(service) AS service, argMax(type, ts) AS type, argMax(message, ts) AS message, any(location) AS location, any(src) AS src,
          count() AS n, uniqExact(TraceId) AS traces, toUnixTimestamp(min(ts)) AS first, toUnixTimestamp(max(ts)) AS last,
@@ -119,10 +132,14 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
       args,
     ),
     query<Sample>(`${W} SELECT stack, status, message, attrs FROM occ WHERE fp = {fp:String} ORDER BY ts DESC LIMIT 1`, args),
-    query<{ first: number }>(
-      `${ALL} SELECT toUnixTimestamp(min(ts)) AS first FROM occ WHERE fp = {fp:String} HAVING count() > 0`,
-      { ...scope.params, fp: id, since: RAW_TTL_SECONDS },
+    // Group-wide (no instance scope, like the regression alert), whatever the window: lastMs decides regressed (seen after the resolve).
+    query<{ first: number; lastMs: number }>(
+      `WITH ${occurrencesSql("")} SELECT toUnixTimestamp(min(ts)) AS first, toUnixTimestamp64Milli(max(ts)) AS lastMs FROM occ WHERE fp = {fp:String} HAVING count() > 0`,
+      { fp: id, since: RAW_TTL_SECONDS },
     ),
+    loadStatusHistory(id),
+    // Assignee choices, admins only (saveErrorStatus checks again: this only shapes the page).
+    currentAccount().then((a) => (a?.role === "admin" ? listUsers().then((u) => u.filter((x) => !x.disabled).map((x) => x.username)) : undefined)),
   ]);
   if (!head) return notFound;
 
@@ -134,6 +151,9 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
   const start = windowStart(p.w, now);
   const isNew = (firstAll?.first ?? head.first) >= start;
   const times = Array.from({ length: BUCKETS }, (_, i) => start + i * step);
+  const cur = history[0];
+  const state = errorState(cur?.status ?? "open", cur?.resolvedAt ?? 0, firstAll?.lastMs ?? head.last * 1000);
+  const op = "rounded border border-black/15 px-2 py-0.5 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10";
   // The service page keeps an absolute window (relative ranges differ between the pages, so they are not carried).
   const svcHref = (instance?: string) => {
     const q = setWindow(new URLSearchParams(instance ? { instance } : {}), p.w).toString();
@@ -153,12 +173,36 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="break-all text-xl font-semibold fit:text-lg">{head.type}</h1>
           {isNew && <NewBadge t={t} />}
+          <StatusBadge state={state} t={t} />
         </div>
         {head.message && head.message !== head.type && (
           <p className="break-words fit:col-start-1 fit:line-clamp-2 fit:text-sm" title={head.message}>{head.message}</p>
         )}
         <p className="break-all font-mono text-xs opacity-60 fit:col-start-1 fit:truncate" title={head.location || undefined}>{head.location || t.noStack}</p>
-        <dl className="mt-1 flex flex-wrap gap-x-8 gap-y-2 text-sm fit:col-start-2 fit:row-span-3 fit:row-start-1 fit:mt-0 fit:gap-x-6 fit:self-center">
+        {users ? (
+          // Each button posts its op: a status button keeps the assignee (the select is ignored), "assign" keeps the status.
+          <form action={saveErrorStatus} className="flex flex-wrap items-center gap-2 text-sm fit:col-start-1 fit:mt-1">
+              <input type="hidden" name="locale" value={locale} />
+              <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="service" value={head.service} />
+              <input type="hidden" name="view" value={errorSearch(p).slice(1)} />
+              <select name="assignee" defaultValue={cur?.assignee ?? ""} aria-label={t.assignee} className="rounded border border-black/15 bg-background px-1 py-0.5 dark:border-white/20">
+                <option value="">{t.unassigned}</option>
+                {/* A since-disabled assignee stays visible; saving it is rejected, so pick another. */}
+                {[...new Set([...(cur?.assignee ? [cur.assignee] : []), ...users])].map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+              <button type="submit" name="op" value="assign" className={op}>{t.ops.assign}</button>
+              {/* Regressed shows Resolve again (a new resolve time). */}
+              {(["resolved", "ignored", "open"] as const).filter((s) => s !== state).map((s) => (
+                <button key={s} type="submit" name="op" value={s} className={op}>{t.ops[s]}</button>
+              ))}
+          </form>
+        ) : (
+          <p className="text-sm font-medium text-amber-700 dark:text-amber-400 fit:col-start-1">{readOnly}</p>
+        )}
+        <dl className="mt-1 flex flex-wrap gap-x-8 gap-y-2 text-sm fit:col-start-2 fit:row-span-4 fit:row-start-1 fit:mt-0 fit:gap-x-6 fit:self-center">
           {stat(
             t.service,
             <Link href={svcHref()} className="flex items-center gap-1.5 text-sky-700 hover:underline dark:text-sky-400">
@@ -166,6 +210,7 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
               {head.service}
             </Link>,
           )}
+          {stat(t.assignee, cur?.assignee || <span className="font-normal opacity-60">{t.unassigned}</span>)}
           {stat(t.occurrences, int.format(head.n))}
           {stat(t.traces, int.format(head.traces))}
           {stat(t.firstSeen, when(head.first))}
@@ -187,6 +232,22 @@ async function Detail({ id, p, locale, t, zoom }: { id: string; p: ErrorParams; 
       />
 
       <FitPanel className="grid gap-4 lg:grid-cols-3 fit:col-span-5 fit:flex fit:flex-col fit:gap-3">
+        <section className="flex min-w-0 flex-col gap-2 lg:col-span-3">
+          <h2 className="font-medium">{t.history}</h2>
+          {history.length === 0 ? (
+            <p className="text-sm opacity-60">{t.noHistory}</p>
+          ) : (
+            <ol className="flex flex-col gap-1 text-sm">
+              {history.map((h) => (
+                <li key={h.updated} className="flex flex-wrap items-center gap-x-2">
+                  <StatusBadge state={h.status} t={t} />
+                  <span>{h.assignee ? `${t.assignee}: ${h.assignee}` : t.unassigned}</span>
+                  <span className="text-xs opacity-60">{t.by.replace("{t}", abs.format(h.updated)).replace("{user}", h.updatedBy)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
         <Small
           title={t.byInstance}
           cols={[t.instance, t.occurrences, t.lastSeen]}

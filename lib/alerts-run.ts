@@ -6,6 +6,7 @@ import { INSTANCE_COL } from "@/lib/scope";
 import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, type InstanceRow, type Latest, type ServiceRow } from "@/lib/alerts";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
 import { ensureSloTable, loadSlos, SLO_LIMIT, sloBurns, statsSql, type SloStats } from "@/lib/slo";
+import { ensureErrorStatusTable, loadResolvedGroups } from "@/lib/error-status";
 
 // Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
 const SERVICES = `
@@ -32,7 +33,7 @@ GROUP BY service, instance`;
 
 const LATEST = `
 SELECT key, argMax(rule, ts) AS rule, argMax(service, ts) AS service, argMax(instance, ts) AS instance,
-  argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age
+  argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age, argMaxIf(summary, ts, state = 'firing') AS fired
 FROM everscope_alerts
 WHERE ts >= now() - INTERVAL 30 DAY -- the whole TTL, as the history page: alerts open longer (muted, rule off) must still resolve
 GROUP BY key`;
@@ -58,19 +59,32 @@ async function sloRows() {
   }
 }
 
+/** Resolved error groups with their latest occurrence; undefined if unreadable, so the other rules still run. */
+async function resolvedGroups() {
+  try {
+    await ensureErrorStatusTable();
+    return await loadResolvedGroups();
+  } catch (err) {
+    console.error(`[alerts] error groups not read: ${message(err)}`);
+    return undefined;
+  }
+}
+
 async function tick(url: URL, opts: CardOptions) {
   await ensureAlertTables();
-  const [services, instances, latest, rules, slos] = await Promise.all([
+  const [services, instances, latest, rules, slos, errors] = await Promise.all([
     query<ServiceRow>(SERVICES),
     query<InstanceRow>(INSTANCES),
     query<Latest>(LATEST),
     loadRuleRows(), // per-service settings, read every tick so saves apply on the next one
     sloRows(),
+    resolvedGroups(),
   ]);
-  for (const a of evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos)) {
+  for (const a of evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors)) {
     const summary =
       a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms`
       : a.rule === "slo_burn" ? (a.slo ? `slo=${a.slo.name} 1h=${a.slo.burn1h.toFixed(1)}x 5m=${a.slo.burn5m.toFixed(1)}x` : "slo deleted")
+      : a.rule === "error_regressed" ? `type=${a.errorType ?? "-"} last=${a.ago ?? "-"}s`
       : `ago=${a.ago ?? "-"}s`;
     try {
       await send(url, buildCard(a, opts));

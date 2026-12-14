@@ -18,7 +18,10 @@ export const BUCKETS = 30;
 export const GROUP_LIMIT = 100;
 
 export type Sort = "count" | "recent";
-export type ErrorParams = Scope & { range: Range; q?: string; sort: Sort; w: TimeWindow };
+/** ?status= on the list: active (default) = open + regressed. */
+export const STATUS_FILTERS = ["active", "resolved", "ignored", "all"] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
+export type ErrorParams = Scope & { range: Range; q?: string; sort: Sort; status: StatusFilter; w: TimeWindow };
 /** Raw spans only: windows up to the longest range, inside raw retention. */
 export const ERROR_LIMITS = { max: RANGES["24h"].seconds, oldest: RAW_TTL_SECONDS };
 
@@ -39,6 +42,7 @@ export function parseErrorParams(sp: SP, now: number): ErrorParams {
     range,
     q: first(sp, "q")?.slice(0, 200),
     sort: first(sp, "sort") === "recent" ? "recent" : "count",
+    status: STATUS_FILTERS.find((f) => f === first(sp, "status")) ?? "active",
     w: parseWindow(first(sp, "from"), first(sp, "to"), RANGES[range].seconds, ERROR_LIMITS, now),
   };
 }
@@ -55,6 +59,7 @@ export function errorSearch(p: Partial<ErrorParams>, over: Partial<ErrorParams> 
   for (const i of m.service ? (m.instances ?? []) : []) qs.append("instance", i);
   if (m.q) qs.set("q", m.q);
   if (m.sort === "recent") qs.set("sort", "recent");
+  if (m.status && m.status !== "active") qs.set("status", m.status);
   setWindow(qs, m.w);
   const s = qs.toString();
   return s ? `?${s}` : "";
@@ -156,6 +161,28 @@ export function relativeTime(secondsAgo: number, locale: string): string {
   if (s < 86400) return rtf.format(-Math.floor(s / 3600), "hour");
   return rtf.format(-Math.floor(s / 86400), "day");
 }
+
+/** A group's triage state: the stored status ('' = no row = open), with 'regressed' = resolved but seen again after resolvedAt. */
+export type ErrorState = "open" | "resolved" | "regressed" | "ignored";
+
+/** `resolvedAt` and `last` (latest occurrence) in the same unit; regressed counts as open everywhere. */
+export function errorState(status: string, resolvedAt: number, last: number): ErrorState {
+  if (status === "ignored") return "ignored";
+  if (status === "resolved") return last > resolvedAt ? "regressed" : "resolved";
+  return "open";
+}
+
+/** errorState() as a ClickHouse expression (trusted column expressions only). */
+export const stateSql = (status: string, resolvedAt: string, last: string) =>
+  `multiIf(${status} = 'ignored', 'ignored', ${status} = 'resolved', if(${last} > ${resolvedAt}, 'regressed', 'resolved'), 'open')`;
+
+/** WHERE condition on a `state` column per list filter (constants: the filter is whitelisted by parseErrorParams). */
+export const STATUS_FILTER_SQL: Record<StatusFilter, string> = {
+  active: "state IN ('open', 'regressed')",
+  resolved: "state = 'resolved'",
+  ignored: "state = 'ignored'",
+  all: "1",
+};
 
 /** Group ids are lower(hex(cityHash64(...))): up to 16 hex digits. */
 export const isGroupId = (id: string) => /^[0-9a-f]{1,16}$/.test(id);
