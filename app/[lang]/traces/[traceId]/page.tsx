@@ -44,7 +44,8 @@ export default async function Page({ params }: PageProps<"/[lang]/traces/[traceI
   const { trace: t, common } = await getDictionary();
   const locale = await getLocale();
   return (
-    <div className="space-y-6">
+    // PC screens (the `fit` variant): the span list, span detail and logs scroll inside their panels, not the page.
+    <div data-fit-screen className="flex flex-col gap-6 fit:h-full fit:gap-3">
       <h1 className="text-xl font-semibold">{t.title}</h1>
       <Suspense fallback={<p className="text-sm opacity-60">{common.loading}</p>}>
         <TraceView params={params} t={t} locale={locale} />
@@ -111,7 +112,7 @@ async function TraceView({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6 fit:min-h-0 fit:flex-1 fit:gap-3">
       <p className="font-mono text-xs opacity-60">
         {t.traceId}: {id}
       </p>

@@ -24,7 +24,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const t = dict.errors;
   const base = `/${locale}/errors`;
   return (
-    <div className="flex flex-col gap-4">
+    // PC screens (the `fit` variant): the group table scrolls inside its panel, not the page.
+    <div data-fit-screen className="flex flex-col gap-4 fit:h-full fit:gap-3">
       <Suspense fallback={<h1 className="text-xl font-semibold">{t.title}</h1>}>
         {searchParams.then(async (sp) => {
           const p = parseErrorParams(sp, await nowSeconds());
@@ -134,12 +135,12 @@ async function Groups({ p, locale, t }: { p: ErrorParams; locale: Locale; t: Dic
   );
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2 fit:min-h-0 fit:flex-1">
       <p className="text-sm opacity-70">
         {t.totals.replace("{n}", int.format(rows[0].total)).replace("{g}", int.format(rows[0].groups))}
         {capped && ` · ${t.capped.replace("{n}", String(GROUP_LIMIT))}`}
       </p>
-      <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
+      <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10 fit:min-h-0 fit:overflow-auto">
         <table className="w-full text-sm">
           <thead className="bg-black/5 dark:bg-white/5">
             <tr>
