@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { ServiceBaseline } from "./anomaly.ts";
 import { buildCard, DEFAULT_RULES, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
 
 const healthy = { service: "api", n: 100, e: 0, p95: 100 };
@@ -132,6 +133,33 @@ test("evaluate fires error_regressed once per resolved group seen again, and res
   assert.ok(JSON.stringify(card).includes("해결됨으로 표시한 뒤 다시 발생"));
   assert.equal(card.attachments[0].content.actions[0].url, "https://apm.example.com/ko/errors/b6809a66b16f2373");
   assert.equal(header(buildCard(a, { locale: "en", baseUrl: "http://x" })).text, "[FIRING] Error regressed: api / IllegalStateException");
+});
+
+test("evaluate fires anomaly on the second evaluation in a row, one alert per service, and resolves when none is left", () => {
+  const base = { calls: 900, cpm: 60, errPct: 0.5, p95: 120 };
+  const b: ServiceBaseline = { service: "api", current: { calls: 900, cpm: 60, errPct: 0.5, p95: 400 }, baseline: base, weeks: [1, 2], anomalies: [{ kind: "latency", cur: 400, base: 120 }] };
+  const ok = { ...b, current: base, anomalies: [] };
+  const run = (latest: Latest[], rows = [b], pending = new Set<string>(), rules?: Map<string, typeof DEFAULT_RULES>) =>
+    evaluate([], [], latest, rules, 0, undefined, undefined, rows, pending);
+  assert.deepEqual(run([]), [], "first time: pending only");
+  const [a] = run([], [b], new Set(["api"]));
+  assert.equal(a.key, "anomaly|api|");
+  assert.equal(a.state, "firing");
+  assert.deepEqual(run([], [b], new Set(["other"])), [], "another service was pending");
+  assert.deepEqual(run([], [b], new Set(["api"]), new Map([["api", { ...DEFAULT_RULES, anomaly: false }]])), [], "rule off");
+  assert.deepEqual(run([], [b], new Set(["api"]), new Map([["api", { ...DEFAULT_RULES, mutedUntil: 10 }]])), [], "muted");
+
+  const prev = [firing("anomaly|api|", "anomaly")];
+  assert.deepEqual(run(prev, [b]), [], "open: stays open without a pending mark (restart)");
+  assert.equal(run(prev, [ok])[0].state, "resolved");
+  assert.equal(run(prev, [{ ...ok, baseline: undefined, weeks: [] }])[0].state, "resolved", "no baseline any more");
+  assert.deepEqual(evaluate([], [], prev, undefined, 0, undefined, undefined, undefined), [], "unreadable: left open");
+
+  const card = JSON.stringify(buildCard(a, { locale: "ko", baseUrl: "https://apm.example.com" }));
+  assert.equal(header(buildCard(a, { locale: "ko", baseUrl: "http://x" })).text, "[발생] 평소 대비 이상: api");
+  assert.ok(card.includes("응답 시간 (p95)") && card.includes("현재 400 ms, 평소 120 ms") && card.includes("1·2주 전") && card.includes("최근 15분"));
+  assert.ok(card.includes("https://apm.example.com/ko/services/api"));
+  assert.equal(header(buildCard(a, { locale: "en", baseUrl: "http://x" })).text, "[FIRING] Anomaly vs usual: api");
 });
 
 test("formatDuration", () => {

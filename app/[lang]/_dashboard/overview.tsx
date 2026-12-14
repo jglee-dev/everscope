@@ -6,6 +6,7 @@ import type { Dictionary } from "@/i18n/dictionary";
 import { INSTANCE_COL } from "@/lib/scope";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
 import type { RuleSettings } from "@/lib/alerts";
+import { AnomalyChips, loadBaselines } from "./anomaly";
 import { cardStatus, instanceStatus, limitsFor, RANK, status, type InstanceRow, type InstanceStatus, type Status } from "./instances";
 
 type Props = { locale: Locale; t: Dictionary["services"]; common: Dictionary["common"] };
@@ -148,8 +149,8 @@ function Delta({ cur, prev, locale, t }: { cur: number; prev: number | null; loc
   );
 }
 
-export async function HealthCards({ locale, t, common }: Props) {
-  const [rows, instances, rules, buckets] = await Promise.all([
+export async function HealthCards({ locale, t, common, anomaly }: Props & { anomaly: Dictionary["anomaly"] }) {
+  const [rows, instances, rules, buckets, baselines] = await Promise.all([
     loadStats(),
     loadInstances(),
     loadRules(),
@@ -159,6 +160,8 @@ export async function HealthCards({ locale, t, common }: Props) {
       FROM otel_traces
       WHERE Timestamp >= now() - ${BUCKETS * 10 + 10} AND Timestamp < now() - 10 AND SpanKind = 'Server'
       GROUP BY name, ago`),
+    // Same 5 minutes (whole minutes of the rollup) vs the same time 1-3 weeks ago.
+    loadBaselines({ seconds: WINDOW }),
   ]);
 
   const cards = rows
@@ -200,6 +203,7 @@ export async function HealthCards({ locale, t, common }: Props) {
                 {c.name}
               </Link>
               {c.insts.length > 0 && <Instances locale={locale} t={t} service={c.name} insts={c.insts} />}
+              <AnomalyChips b={baselines.get(c.name)} locale={locale} t={anomaly} />
               {/* The culprit instance gets its own full-width line below; long pod ids would be cut here. */}
               {(c.silent || !c.culprit) && (
                 <span className={`ml-auto shrink-0 text-xs font-medium ${TEXT[c.status]}`}>{c.silent ? t.noTraffic : t.status[c.status]}</span>
