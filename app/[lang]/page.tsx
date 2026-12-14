@@ -43,7 +43,7 @@ export default async function Page() {
       <div className="grid min-h-0 gap-3 lg:grid-cols-2 [@media(min-width:80rem)_and_(min-height:760px)]:flex [@media(min-width:80rem)_and_(min-height:760px)]:flex-col">
         <Panel className="[@media(min-width:80rem)_and_(min-height:760px)]:max-h-[60%] [@media(min-width:80rem)_and_(min-height:760px)]:shrink-0">
           <Suspense fallback={<Skeleton className="h-32" />}>
-            <HealthCards {...props} />
+            <HealthCards {...props} anomaly={dict.anomaly} />
           </Suspense>
         </Panel>
         <Panel className="[@media(min-width:80rem)_and_(min-height:760px)]:flex-1">

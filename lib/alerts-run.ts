@@ -7,6 +7,7 @@ import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, t
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
 import { ensureSloTable, loadSlos, SLO_LIMIT, sloBurns, statsSql, type SloStats } from "@/lib/slo";
 import { ensureErrorStatusTable, loadResolvedGroups } from "@/lib/error-status";
+import { anomalySql, detect, type AnomalyRow } from "@/lib/anomaly";
 
 // Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
 const SERVICES = `
@@ -70,21 +71,42 @@ async function resolvedGroups() {
   }
 }
 
+const ANOMALY_WINDOW = 900; // the card says "last 15 minutes"
+
+/** Every service's last 15 minutes vs the same time 1-3 weeks ago; undefined if unreadable, so the other rules still run. */
+async function baselineRows() {
+  try {
+    const s = anomalySql({ seconds: ANOMALY_WINDOW });
+    return detect(await query<AnomalyRow>(s.sql, s.params), ANOMALY_WINDOW);
+  } catch (err) {
+    console.error(`[alerts] baselines not read: ${message(err)}`);
+    return undefined;
+  }
+}
+
+// Services with anomalies at the previous tick (the anomaly rule fires on the second in a row).
+// shortcut: kept in memory, so a restart delays a new anomaly alert by one tick; open alerts are unaffected (they live in everscope_alerts).
+let pending = new Set<string>();
+
 async function tick(url: URL, opts: CardOptions) {
   await ensureAlertTables();
-  const [services, instances, latest, rules, slos, errors] = await Promise.all([
+  const [services, instances, latest, rules, slos, errors, baselines] = await Promise.all([
     query<ServiceRow>(SERVICES),
     query<InstanceRow>(INSTANCES),
     query<Latest>(LATEST),
     loadRuleRows(), // per-service settings, read every tick so saves apply on the next one
     sloRows(),
     resolvedGroups(),
+    baselineRows(),
   ]);
-  for (const a of evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors)) {
+  const alerts = evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors, baselines, pending);
+  pending = new Set(baselines?.filter((b) => b.anomalies.length).map((b) => b.service));
+  for (const a of alerts) {
     const summary =
       a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms`
       : a.rule === "slo_burn" ? (a.slo ? `slo=${a.slo.name} 1h=${a.slo.burn1h.toFixed(1)}x 5m=${a.slo.burn5m.toFixed(1)}x` : "slo deleted")
       : a.rule === "error_regressed" ? `type=${a.errorType ?? "-"} last=${a.ago ?? "-"}s`
+      : a.rule === "anomaly" ? a.anomalies?.map((x) => `${x.kind}=${+x.cur.toFixed(1)}/${+x.base.toFixed(1)}`).join(" ") || "none"
       : `ago=${a.ago ?? "-"}s`;
     try {
       await send(url, buildCard(a, opts));

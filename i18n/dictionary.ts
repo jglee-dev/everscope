@@ -24,6 +24,7 @@ import * as users from "./users";
 import * as slo from "./slo";
 import * as time from "./time";
 import * as active from "./active";
+import * as anomaly from "./anomaly";
 
 export async function getLocale(): Promise<Locale> {
   const value = await lang();
@@ -55,6 +56,7 @@ export async function getDictionary() {
     slo: slo[l],
     time: time[l],
     active: active[l],
+    anomaly: anomaly[l],
   };
 }
 

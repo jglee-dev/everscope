@@ -6,8 +6,9 @@ import * as dict from "../i18n/alerts.ts";
 import type { sloBurns } from "./slo.ts";
 import { errorState } from "./errors.ts";
 import type { ResolvedGroup } from "./error-status.ts";
+import { describe, ruleText, weeksNote, type Anomaly, type ServiceBaseline } from "./anomaly.ts";
 
-export type Rule = "service_critical" | "instance_down" | "slo_burn" | "error_regressed";
+export type Rule = "service_critical" | "instance_down" | "slo_burn" | "error_regressed" | "anomaly";
 export type ServiceRow = { service: string; n: number; e: number; p95: number };
 /** `ago` = seconds since its last data, `since` = seconds since its first data in the 15-minute window. */
 export type InstanceRow = { service: string; instance: string; ago: number; since: number };
@@ -40,6 +41,9 @@ export type Alert = {
   slo?: { id: string; name: string; target: number; burn1h: number; burn5m: number };
   /** error_regressed: the latest error type of the group (its id is in the key). */
   errorType?: string;
+  /** anomaly: what deviates from the usual now (empty when resolving), and the weeks back the baseline came from. */
+  anomalies?: Anomaly[];
+  weeks?: number[];
 };
 
 /** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */
@@ -53,15 +57,17 @@ const REPLACE_SLACK_SEC = 120;
 
 /** Per-service rule settings (alerts settings page); services without a row use DEFAULT_RULES. `mutedUntil` = unix seconds, 0 = not muted. */
 export type RuleSettings = {
-  errorPct: number; p95: number; minSample: number; serviceCritical: boolean; instanceDown: boolean; errorRegressed: boolean; mutedUntil: number;
+  errorPct: number; p95: number; minSample: number; serviceCritical: boolean; instanceDown: boolean; errorRegressed: boolean; anomaly: boolean; mutedUntil: number;
 };
-export const DEFAULT_RULES: RuleSettings = { ...CRITICAL, minSample: MIN_SAMPLE, serviceCritical: true, instanceDown: true, errorRegressed: true, mutedUntil: 0 };
+export const DEFAULT_RULES: RuleSettings = {
+  ...CRITICAL, minSample: MIN_SAMPLE, serviceCritical: true, instanceDown: true, errorRegressed: true, anomaly: true, mutedUntil: 0,
+};
 
 /** Whether a rule sends alerts for a service now (`now` = unix seconds). */
 export function ruleState(c: RuleSettings, rule: Rule, now: number): "muted" | "off" | "active" {
   if (c.mutedUntil > now) return "muted";
   // slo_burn has no switch of its own: it follows the service mute only.
-  const on = { service_critical: c.serviceCritical, instance_down: c.instanceDown, error_regressed: c.errorRegressed, slo_burn: true }[rule];
+  const on = { service_critical: c.serviceCritical, instance_down: c.instanceDown, error_regressed: c.errorRegressed, anomaly: c.anomaly, slo_burn: true }[rule];
   return on ? "active" : "off";
 }
 
@@ -82,6 +88,8 @@ export const keyIdOf = (key: string) => key.split("|").at(-1) ?? "";
  * `settings` = per-service overrides, `now` = unix seconds (for mutes).
  * `slos` = every SLO with its burn rates; undefined when they could not be read (open slo_burn alerts are then left alone).
  * `errors` = every resolved error group with its latest occurrence; undefined when unreadable (open error_regressed alerts are then left alone).
+ * `baselines` = every service's last 15 minutes vs usual (lib/anomaly.ts); undefined when unreadable (open anomaly alerts are then left alone).
+ * `pending` = services that had anomalies in the previous evaluation: an anomaly alert fires only on the second one in a row.
  */
 export function evaluate(
   services: ServiceRow[],
@@ -91,6 +99,8 @@ export function evaluate(
   now = Date.now() / 1000,
   slos?: SloRow[],
   errors?: ResolvedGroup[],
+  baselines?: ServiceBaseline[],
+  pending = new Set<string>(),
 ): Alert[] {
   const cfg = (service: string) => settings.get(service) ?? DEFAULT_RULES;
   const active = (rule: Rule, service: string) => ruleState(cfg(service), rule, now) === "active";
@@ -125,10 +135,17 @@ export function evaluate(
     if (errorState(g.status, g.resolvedAt, g.last) === "regressed") failing.set(a.key, a);
   }
 
+  for (const b of baselines ?? []) {
+    const a: Alert = { key: keyOf("anomaly", b.service), rule: "anomaly", state: "firing", service: b.service, instance: "", anomalies: b.anomalies, weeks: b.weeks };
+    current.set(a.key, a);
+    if (b.anomalies.length) failing.set(a.key, a);
+  }
+
   // A muted or disabled rule sends nothing either way: no new FIRING, and an open alert is neither resolved
   // (nothing says it recovered) nor re-sent; it stays open and resolves normally once the rule is active again.
   const firing = new Map(latest.filter((l) => l.state === "firing").map((l) => [l.key, l]));
-  const out = [...failing.values()].filter((a) => !firing.has(a.key) && active(a.rule, a.service));
+  // Anomalies flap around their limits: a new one waits for a second evaluation in a row (an open one stays open meanwhile).
+  const out = [...failing.values()].filter((a) => !firing.has(a.key) && active(a.rule, a.service) && (a.rule !== "anomaly" || pending.has(a.service)));
   for (const l of firing.values()) {
     if (failing.has(l.key) || !active(l.rule, l.service)) continue;
     const cur = current.get(l.key);
@@ -137,6 +154,7 @@ export function evaluate(
     // SLOs unreadable this tick: unknown, keep open. A deleted SLO (no current row) resolves; a quiet one stays open.
     if (l.rule === "slo_burn" && (!slos || (cur && (cur.n ?? 0) < cfg(l.service).minSample))) continue;
     if (l.rule === "error_regressed" && !errors) continue;
+    if (l.rule === "anomaly" && !baselines) continue;
     const { key, rule, service, instance } = l;
     // A reopened or ignored group has no current row: keep the type from the FIRING summary so the card says which error.
     const errorType = rule === "error_regressed" && !cur ? /^type=(.+) last=/.exec(l.fired ?? "")?.[1] : undefined;
@@ -168,6 +186,13 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
   } else if (a.rule === "slo_burn") {
     if (a.slo) facts.push([t.burn1h, `${num.format(a.slo.burn1h)}×`], [t.burn5m, `${num.format(a.slo.burn5m)}×`], [t.target, `${a.slo.target}%`]);
     facts.push([t.condition, t.burnRule.replace("{r}", String(FAST_BURN))]);
+  } else if (a.rule === "anomaly") {
+    for (const x of a.anomalies ?? []) {
+      const { label, values } = describe(x, locale);
+      facts.push([label, values]);
+    }
+    if (a.anomalies?.length && a.weeks?.length) facts.push([t.baseline, weeksNote(a.weeks, locale)]);
+    facts.push([t.condition, ruleText(t.anomalyRule)], [t.window, t.last15m]);
   } else if (a.rule === "error_regressed") {
     if (a.ago !== undefined) facts.push([t.lastOccurrence, t.ago.replace("{d}", dur(a.ago))]);
     facts.push([t.condition, t.regressedRule]);

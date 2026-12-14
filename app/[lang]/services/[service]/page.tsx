@@ -19,6 +19,8 @@ import Instances from "./instances";
 import Versions from "./versions";
 import { limitsFor } from "../../_dashboard/instances";
 import { loadRules } from "../../_dashboard/overview";
+import { AnomalyChips, loadBaselines } from "../../_dashboard/anomaly";
+import { WEEK } from "@/lib/anomaly";
 import { nowSeconds } from "@/lib/clock";
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/services/[service]">): Promise<Metadata> {
@@ -78,6 +80,12 @@ function ServiceDetail({ service, instances, range, w, locale, dict }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-4 fit:col-span-12 fit:row-start-1 fit:gap-x-6 fit:gap-y-1">
         <div className="flex min-w-0 flex-col gap-1 fit:flex-row fit:flex-wrap fit:items-center fit:gap-x-4">
           <h1 className="text-2xl font-semibold tracking-tight break-all fit:text-xl">{service}</h1>
+          {/* Service-wide only: hidden on an instance scope, where it would read as the instance's. */}
+          {instances.length === 0 && (
+            <Suspense>
+              <Usual {...scoped} />
+            </Suspense>
+          )}
           {instances.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs fit:max-h-14 fit:overflow-y-auto">
               <span className="opacity-70">
@@ -176,16 +184,23 @@ function ServiceDetail({ service, instances, range, w, locale, dict }: Props) {
   );
 }
 
+/** Service-level "vs usual" chips for the page's window (shown unscoped only). */
+async function Usual({ service, w, locale, dict }: Props) {
+  return <AnomalyChips b={(await loadBaselines(w, service)).get(service)} locale={locale} t={dict.anomaly} />;
+}
+
 type Bucket = { t: number; secs: number; n: number; errors: number; avg: number; p95: number };
+type LastWeekBucket = Pick<Bucket, "t" | "secs" | "n" | "p95">;
 
 async function Charts({ service, instances, range, w, locale, dict }: Props) {
   const t = dict.service;
   const src = await serviceSource(w);
   const step = windowStep(w, RANGES[range].step, src.rollup ? 60 : 1);
   const scope = scopeWhere({ instances }, src.instance);
+  const lwStep = Math.max(60, step); // last week reads the rollup: whole minutes
   // secs: seconds the bucket covers so far, so the newest (partial) bucket's rate is not diluted (2h buckets on 7d).
   // WITH FILL rows have secs = 0 and n = 0.
-  const rows = await query<Bucket>(
+  const [rows, lastWeek] = await Promise.all([query<Bucket>(
     `SELECT intDiv(toUnixTimestamp(${src.ts}), {step:UInt32}) * {step:UInt32} AS t,
             least({step:UInt32}, greatest(1, ${endSql(w)} - t)) AS secs,
             ${src.calls} AS n, ${src.errors} AS errors, ${src.avgMs} AS avg, ${src.p95Ms} AS p95
@@ -196,7 +211,7 @@ async function Charts({ service, instances, range, w, locale, dict }: Props) {
      GROUP BY t
      ORDER BY t ${fillSql(w)}`,
     { service, ...windowParams(w), step, ...scope.params },
-  );
+  ), loadLastWeek(service, instances, w, lwStep)]);
   if (!rows.some((r) => r.n > 0)) return <p className="text-sm opacity-60">{dict.common.noData}</p>;
 
   const times = rows.map((r) => r.t);
@@ -215,6 +230,7 @@ async function Charts({ service, instances, range, w, locale, dict }: Props) {
           series={[
             { name: t.tps, className: "stroke-blue-500", values: rows.map((r) => r.n / (r.secs || step)) },
             { name: t.errorsPerSec, className: "stroke-red-500", values: rows.map((r) => r.errors / (r.secs || step)) },
+            ...lastWeekSeries(lastWeek, times, lwStep, dict.anomaly.lastWeek, LAST_WEEK, (b) => b.n / b.secs),
           ]}
         />
         <LineChart
@@ -229,12 +245,53 @@ async function Charts({ service, instances, range, w, locale, dict }: Props) {
             // Empty buckets have no latency: NaN makes the chart leave a gap instead of dropping to 0.
             { name: t.avg, className: "stroke-emerald-500", values: rows.map((r) => (r.n ? r.avg : NaN)) },
             { name: t.p95, className: "stroke-amber-500", values: rows.map((r) => (r.n ? r.p95 : NaN)) },
+            ...lastWeekSeries(lastWeek, times, lwStep, dict.anomaly.lastWeekP95, LAST_WEEK_P95, (b) => b.p95),
           ]}
         />
       </div>
       {src.rollup && <p className="mt-1 text-xs opacity-60">{t.rollupNote}</p>}
     </div>
   );
+}
+
+// Dashed, dimmer twins of the TPS and p95 lines.
+const LAST_WEEK = "stroke-blue-500 opacity-60 [stroke-dasharray:4_3]";
+const LAST_WEEK_P95 = "stroke-amber-500 opacity-60 [stroke-dasharray:4_3]";
+
+/**
+ * The same window and scope 7 days earlier, from the rollup (raw spans are gone by then), keyed by the bucket it lines up with
+ * now: t = bucket of (ts + 7 days). `step` is whole minutes (rollup rows). Empty if unreadable.
+ */
+async function loadLastWeek(service: string, instances: string[], w: TimeWindow, step: number): Promise<Map<number, LastWeekBucket>> {
+  const lw: TimeWindow = { ...w, from: w.from - WEEK, to: w.to - WEEK, absolute: true };
+  const src = await serviceSource(lw);
+  if (!src.rollup) return new Map(); // no rollup table yet: nothing that old
+  const scope = scopeWhere({ instances }, src.instance);
+  try {
+    const rows = await query<LastWeekBucket>(
+      // secs: like the current series, the newest bucket only covers up to lw.to (in whole rollup minutes).
+      `SELECT intDiv(toUnixTimestamp(${src.ts}) + ${WEEK}, {step:UInt32}) * {step:UInt32} AS t,
+              least({step:UInt32}, greatest(60, intDiv({to:UInt32} + ${WEEK} - t + 59, 60) * 60)) AS secs,
+              ${src.calls} AS n, ${src.p95Ms} AS p95
+       FROM ${src.table}
+       WHERE ServiceName = {service:String} AND ${src.where}${scope.sql} AND ${windowWhere(lw, src.ts, true)}
+       GROUP BY t`,
+      { service, ...windowParams(lw), step, ...scope.params },
+    );
+    return new Map(rows.map((r) => [r.t, r]));
+  } catch (e) {
+    console.error("last week's series unavailable", e);
+    return new Map();
+  }
+}
+
+/** One dashed series over this chart's times (sub-minute buckets reuse their minute); none when last week had no data. */
+function lastWeekSeries(lw: Map<number, LastWeekBucket>, times: number[], step: number, name: string, className: string, value: (b: LastWeekBucket) => number) {
+  if (!lw.size) return [];
+  return [{ name, className, values: times.map((t) => {
+    const b = lw.get(Math.floor(t / step) * step);
+    return b?.n ? value(b) : NaN;
+  }) }];
 }
 
 // Fixed height on small screens; on fit screens the chart stretches to the grid row.
