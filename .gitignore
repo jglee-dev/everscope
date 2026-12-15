@@ -49,3 +49,9 @@ samples/**/.gradle
 /test-results/
 /playwright-report/
 /e2e/.auth/
+
+# production stack (deploy/compose.yml): secrets and settings backups
+/deploy/.env
+!/deploy/.env.example
+/deploy/backups/
+/deploy/backup.log
