@@ -69,9 +69,13 @@ pnpm e2e                                # 기본 http://localhost:3000, 다른 �
 - 시작할 때 `.env`의 ClickHouse 설정으로 임시 사용자 두 명(`e2e-admin-<랜덤>`, `e2e-viewer-<랜덤>`, 랜덤 비밀번호)을 만들어 로그인 화면으로 로그인하고, 끝나면 그 두 명만 지웁니다.
 - CI(`.github/workflows/ci.yml`의 `e2e` job)는 샘플 스택을 띄우고 `pnpm build` 후 `pnpm start`로 돌립니다. 실패하면 `playwright-report`가 artifact로 올라갑니다.
 
+## 운영 설치
+
+집 미니 PC 한 대(Ubuntu + Docker)에 ClickHouse·Collector·everscope를 띄우고 Cloudflare Tunnel로 내 도메인에 노출하는 방법은 [docs/self-hosting.md](docs/self-hosting.md)를 보세요 (`deploy/compose.yml`, 루트 `Dockerfile`).
+
 ## 내 서비스 연결하기
 
-모두 Collector의 OTLP 엔드포인트(`http://<collector>:4318`)로 보내면 됩니다.
+모두 Collector의 OTLP 엔드포인트(`http://<collector>:4318`)로 보내면 됩니다. 운영 스택(`deploy/compose.yml`)에는 `https://otlp.<도메인>`과 `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<OTLP_TOKEN>`으로 보냅니다([설정](docs/self-hosting.md#5-서비스에서-데이터-보내기)).
 
 - **Java / Kotlin (JVM)**: [OTel Java Agent](https://github.com/open-telemetry/opentelemetry-java-instrumentation)
   ```bash
@@ -232,5 +236,6 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `lib/slo.ts` — SLO 테이블(`everscope_slos`)·에러 버짓/소진율 계산. 가용성은 요청 단위(롤업 calls/errors), 지연은 분 단위(1분 p99 ≤ 기준이면 좋은 분: 롤업 t-digest로는 "기준 이하 요청 수"를 셀 수 없음. 나쁜 1분 하나로 호출되지 않도록 지연 목표는 99.5%까지)
 - `lib/active.ts`, `samples/otel-active-extension/` — 액티브 서비스 (스냅숏 조회·구간 / 진행 중 요청을 로그로 보내는 Java agent 확장)
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
+- `Dockerfile`, `deploy/` — 운영 스택 (앱 이미지, compose, Collector 토큰 인증, 설정 백업). [운영 설치](#운영-설치)
 
 환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림), 인증은 [인증](#인증) 참고)

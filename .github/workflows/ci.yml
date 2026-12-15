@@ -31,6 +31,12 @@ jobs:
       - run: pnpm build
       - name: Validate docker compose file
         run: docker compose config -q
+      # Production stack (deploy/): required secrets are left empty in the example, so supply placeholders.
+      - name: Validate production compose file
+        run: docker compose -f deploy/compose.yml --env-file deploy/.env.example config -q
+        env: { CLICKHOUSE_PASSWORD: ci, OTLP_TOKEN: ci, AUTH_SECRET: ci }
+      - name: Build production image
+        run: docker build .
 
   # Browser smoke test of every page against `next start` and the sample stack (see README, E2E smoke tests).
   e2e:

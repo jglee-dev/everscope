@@ -1,0 +1,73 @@
+# Production stack for one host: ClickHouse + OTel Collector + everscope (+ Cloudflare Tunnel). See docs/self-hosting.md.
+#   docker compose -f deploy/compose.yml up -d --build
+# cloudflared runs only with the `tunnel` profile (COMPOSE_PROFILES=tunnel in deploy/.env), so the stack can be checked
+# locally without a tunnel token.
+# Variables come from deploy/.env (copy deploy/.env.example). Nothing listens outside 127.0.0.1; the tunnel reaches
+# everscope and the collector over the compose network.
+# Fixed project name (not the folder name `deploy`, not the dev project `everscope`); -p / COMPOSE_PROJECT_NAME override it.
+name: everscope-prod
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3
+    environment:
+      CLICKHOUSE_DB: otel
+      CLICKHOUSE_USER: otel
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in deploy/.env}
+    # Local admin only (clickhouse-client is also available via `docker compose exec clickhouse ...`):
+    # ports: ["127.0.0.1:8123:8123"]
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ../samples/clickhouse/merge-tree.xml:/etc/clickhouse-server/config.d/merge-tree.xml:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    # ClickHouse uses up to ~90% of RAM by default; on a 16 GB host shared with other work, cap it, e.g. mem_limit: 8g.
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user otel --password \"$$CLICKHOUSE_PASSWORD\" -q 'SELECT 1'"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./collector.yaml:/etc/otelcol/config.yaml:ro"]
+    environment:
+      OTLP_TOKEN: ${OTLP_TOKEN:?set OTLP_TOKEN in deploy/.env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?}
+    # Senders on this host without the tunnel (still need the bearer token):
+    # ports: ["127.0.0.1:4318:4318"]
+    restart: unless-stopped
+    depends_on:
+      clickhouse: { condition: service_healthy }
+
+  everscope:
+    build: ..
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: otel
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?}
+      CLICKHOUSE_DB: otel
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in deploy/.env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Only reachable through cloudflared (and 127.0.0.1), so the last X-Forwarded-For entry is the one Cloudflare set.
+      TRUST_PROXY: "1"
+      EVERSCOPE_URL: ${EVERSCOPE_URL:-}
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      ALERT_LOCALE: ${ALERT_LOCALE:-}
+    ports: ["127.0.0.1:${EVERSCOPE_PORT:-3000}:3000"]
+    restart: unless-stopped
+    depends_on:
+      clickhouse: { condition: service_healthy }
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    restart: unless-stopped
+    depends_on: [everscope, otel-collector]
+    profiles: [tunnel]
+
+volumes:
+  clickhouse-data:

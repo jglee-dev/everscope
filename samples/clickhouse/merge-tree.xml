@@ -1,5 +1,6 @@
-<!-- Dev stack only: after Docker is killed mid-write, ClickHouse can find many empty broken parts and refuse to load
-     the table (TOO_MANY_UNEXPECTED_DATA_PARTS). Let it drop them instead; the sample data is disposable. -->
+<!-- Dev stack and deploy/compose.yml: after Docker is killed mid-write (or a power cut), ClickHouse can find many empty
+     broken parts and refuse to load the table (TOO_MANY_UNEXPECTED_DATA_PARTS). Let it drop them instead: telemetry
+     expires in 72 h anyway, and the settings tables are small and covered by deploy/backup.sh. -->
 <clickhouse>
     <merge_tree>
         <max_suspicious_broken_parts>10000</max_suspicious_broken_parts>
