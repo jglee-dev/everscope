@@ -8,7 +8,7 @@
                                                                                                    └─ everscope:3000 ──────> clickhouse
 ```
 
-- 파일: `deploy/compose.yml`(스택), `deploy/collector.yaml`(Collector 설정), `deploy/.env.example`(환경 변수), `deploy/backup.sh`(설정 백업), 루트 `Dockerfile`(앱 이미지)
+- 파일: `deploy/compose.yml`(스택), `deploy/collector.yaml`(Collector 설정), `otel/masking.yaml`([민감 정보 마스킹](masking.md) 규칙), `deploy/.env.example`(환경 변수), `deploy/backup.sh`(설정 백업), 루트 `Dockerfile`(앱 이미지)
 - 샘플 앱과 트래픽 생성기는 없습니다. 개발용 스택(`docker-compose.yml`)과는 별개입니다.
 - 호스트 밖으로 열리는 포트는 없습니다. everscope만 확인용으로 `127.0.0.1:3000`에 붙고, 외부 접속은 모두 터널로 들어옵니다.
 
@@ -126,6 +126,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<호스트/파드 이름>,service.v
 - [ ] 자동 보안 업데이트: `sudo apt install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades`
 - [ ] ClickHouse 포트(8123/9000)는 열지 않습니다. 관리가 필요하면 `docker compose -f deploy/compose.yml exec clickhouse clickhouse-client --user otel --password` (비밀번호 입력 프롬프트)
 - [ ] `deploy/.env`는 `chmod 600`, 저장소에 커밋하지 않습니다(`.gitignore`에 있음). 모든 비밀값은 `openssl`로 만든 값
+- [ ] [민감 정보 마스킹](masking.md)이 가리지 못하는 것을 확인하고, 비밀값은 서비스에서 애초에 로그·속성으로 남기지 않습니다
 - [ ] 첫 로그인 후 `ADMIN_PASSWORD`를 `deploy/.env`에서 지웁니다
 - [ ] UI 앞에 **Cloudflare Access**(Zero Trust → Access → Applications, `everscope.<도메인>`에 이메일 OTP 등)를 두는 것을 권장합니다. 외부 모니터링을 쓴다면 `/api/health`만 예외로 둡니다([외부 모니터링](#외부-모니터링)). `otlp.<도메인>`에는 두지 마세요(SDK가 로그인할 수 없음). 대신 토큰이 그 역할을 합니다
 - [ ] Cloudflare의 Bot Fight Mode 등이 `otlp.<도메인>`의 POST를 막지 않는지 확인합니다
@@ -175,6 +176,7 @@ ClickHouse가 막 시작한 뒤 5분 동안은 보내는 쪽이 다시 연결할
 git pull
 docker compose -f deploy/compose.yml up -d --build
 docker compose -f deploy/compose.yml exec everscope node scripts/db-migrate.ts
+docker compose -f deploy/compose.yml restart otel-collector   # Collector 설정·마스킹 규칙 파일의 변경 반영
 docker image prune -f   # 이전 빌드의 이미지 정리
 ```
 
@@ -236,4 +238,4 @@ docker compose -f deploy/compose.yml logs clickhouse | grep -i -E "broken|error"
 
 - 샘플링은 TPS·에러율·p95·SLO·이상 탐지를 틀리게 만듭니다. 끈 채로 운영하세요.
 - 가정용 인터넷 약관이 서버 운영이나 대량 트래픽을 제한할 수 있으니 통신사 약관을 확인하세요.
-- 회사 서비스의 텔레메트리(URL, SQL, 에러 메시지에 개인정보가 섞일 수 있음)를 집 PC에 두는 것이 회사 데이터 정책상 허용되는지 먼저 확인하세요.
+- 회사 서비스의 텔레메트리(URL, SQL, 에러 메시지에 개인정보가 섞일 수 있고, [마스킹](masking.md)이 전부 가리지는 못함)를 집 PC에 두는 것이 회사 데이터 정책상 허용되는지 먼저 확인하세요.

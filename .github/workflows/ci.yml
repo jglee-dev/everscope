@@ -35,6 +35,8 @@ jobs:
       - name: Validate production compose file
         run: docker compose -f deploy/compose.yml --env-file deploy/.env.example config -q
         env: { CLICKHOUSE_PASSWORD: ci, OTLP_TOKEN: ci, AUTH_SECRET: ci }
+      - name: Check masking rules with the real collector
+        run: pnpm test:masking
       - name: Build production image
         run: docker build .
 

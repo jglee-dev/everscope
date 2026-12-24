@@ -1,4 +1,5 @@
 # Production collector (deploy/compose.yml). Same tables and TTL as otel/collector.yaml: everscope reads them by name.
+# Runs with otel/masking.yaml as a second --config (compose.yml): it defines redaction/keys and transform/mask.
 extensions:
   # Every OTLP request must carry `Authorization: Bearer <OTLP_TOKEN>`; others get 401.
   bearertokenauth:
@@ -46,6 +47,6 @@ exporters:
 service:
   extensions: [bearertokenauth]
   pipelines:
-    traces: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
-    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
-    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    traces: { receivers: [otlp], processors: [memory_limiter, redaction/keys, transform/mask, batch], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, redaction/keys, transform/mask, batch], exporters: [clickhouse] }
+    logs: { receivers: [otlp], processors: [memory_limiter, redaction/keys, transform/mask, batch], exporters: [clickhouse] }

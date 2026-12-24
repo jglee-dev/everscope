@@ -1,3 +1,4 @@
+# Runs with otel/masking.yaml as a second --config (docker-compose.yml): it defines redaction/keys and transform/mask.
 receivers:
   otlp:
     protocols:
@@ -19,6 +20,6 @@ exporters:
 
 service:
   pipelines:
-    traces: { receivers: [otlp], processors: [batch], exporters: [clickhouse] }
-    metrics: { receivers: [otlp], processors: [batch], exporters: [clickhouse] }
-    logs: { receivers: [otlp], processors: [batch], exporters: [clickhouse] }
+    traces: { receivers: [otlp], processors: [redaction/keys, transform/mask, batch], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], processors: [redaction/keys, transform/mask, batch], exporters: [clickhouse] }
+    logs: { receivers: [otlp], processors: [redaction/keys, transform/mask, batch], exporters: [clickhouse] }
