@@ -1,0 +1,51 @@
+# Production collector (deploy/compose.yml). Same tables and TTL as otel/collector.yaml: everscope reads them by name.
+extensions:
+  # Every OTLP request must carry `Authorization: Bearer <OTLP_TOKEN>`; others get 401.
+  bearertokenauth:
+    scheme: Bearer
+    token: ${env:OTLP_TOKEN}
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        auth: { authenticator: bearertokenauth }
+      http:
+        endpoint: 0.0.0.0:4318
+        auth: { authenticator: bearertokenauth }
+
+processors:
+  # Refuse data (senders retry) before the collector runs out of memory under a burst.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1024
+    spike_limit_mib: 256
+  batch: {}
+
+  # WARNING: leave sampling off. everscope computes TPS, error rate, p95, SLOs and anomaly baselines from the
+  # stored spans, so dropping spans makes every one of those numbers wrong (and traces you look for go missing).
+  # Only if storage truly cannot keep up, uncomment and add tail_sampling to the traces pipeline below.
+  # tail_sampling:
+  #   decision_wait: 10s
+  #   policies:
+  #     - { name: errors, type: status_code, status_code: { status_codes: [ERROR] } }
+  #     - { name: slow, type: latency, latency: { threshold_ms: 1000 } }
+  #     - { name: rest, type: probabilistic, probabilistic: { sampling_percentage: 20 } }
+
+exporters:
+  # Creates otel_traces / otel_metrics_* / otel_logs tables on first start.
+  clickhouse:
+    endpoint: tcp://clickhouse:9000?dial_timeout=10s
+    database: otel
+    username: otel
+    password: ${env:CLICKHOUSE_PASSWORD}
+    create_schema: true
+    ttl: 72h
+
+service:
+  extensions: [bearertokenauth]
+  pipelines:
+    traces: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
