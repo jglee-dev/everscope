@@ -4,7 +4,7 @@ import { parseScope, setInstances, type Scope } from "../../../lib/scope.ts";
 type Params = { get(k: string): string | null; getAll(k: string): string[]; toString(): string };
 
 const SERVICE_PATH = /^\/[^/]+\/services\/([^/]+)/;
-// Pages that take the scope as ?service=&instance= (active has no sub-pages; the list page is the first segment; /errors/<id>, /traces/<id>, /endpoints/<id>, /slo/<id>, /alerts/settings are sub-pages).
+// Pages that take the scope as ?service=&instance= (active has no sub-pages; the list page is the first segment; /errors/<id>, /traces/<id>, /endpoints/<id>, /slo/<id>, /alerts/settings, /alerts/channels are sub-pages).
 const SCOPED_PATH = /^\/[^/]+\/(logs|errors|calls|traces|endpoints|slo|alerts|active)(\/|$)/;
 export type ScopedPage = "logs" | "errors" | "calls" | "traces" | "endpoints" | "slo" | "alerts" | "active";
 // Pages that take an absolute ?from=&to= window (SLO and alerts use fixed windows; active is always now).

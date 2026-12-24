@@ -1,4 +1,4 @@
-// Alert history page: URL params and the SQL over everscope_alerts (one row per sent state change).
+// Alert history page: URL params and the SQL over everscope_alerts (one row per detected state change, sent or not).
 // No next/* or "@/" imports so node:test and scripts/db-migrate.ts can load it.
 import { parseScope, type Scope } from "./scope.ts";
 import type { Param } from "./clickhouse.ts";

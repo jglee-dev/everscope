@@ -1,4 +1,4 @@
-// Teams alerts: rule evaluation -> transitions, Adaptive Card building and sending.
+// Alerts: rule evaluation -> transitions, the channel-neutral message, the Teams card and sending (other channels: ./alert-formats.ts).
 // Pure apart from send(); no next/* imports so node:test and scripts/send-test-alert.ts can load it.
 import { CRITICAL, type Thresholds } from "../app/[lang]/_dashboard/instances.ts";
 import { INSTANCE_STALE_SEC } from "./scope.ts";
@@ -165,7 +165,21 @@ export function evaluate(
 
 export type CardOptions = { locale: "ko" | "en"; baseUrl: string; test?: boolean };
 
-export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
+/** One alert, ready for any channel's formatter. `title` and the names are untrusted (telemetry); facts and notes are ours. */
+export type Message = {
+  state: Alert["state"]; rule: Rule; service: string; instance: string; key: string;
+  /** Colour: firing / closed (tracking stopped, maybe no recovery) / recovered. */
+  severity: "critical" | "warning" | "good";
+  title: string;
+  facts: [string, string][];
+  notes: { text: string; subtle?: boolean }[];
+  link: { title: string; url: string };
+  /** When the state change was detected (ISO 8601): a retried delivery arrives later. */
+  time: string;
+  test: boolean;
+};
+
+export function buildMessage(a: Alert, { locale, baseUrl, test = false }: CardOptions): Message {
   const t = dict[locale];
   const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const dur = (sec: number) => formatDuration(sec, t);
@@ -208,12 +222,24 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
   const url = new URL(`${baseUrl.replace(/\/+$/, "")}/${locale}/${path}`);
   if (a.instance) url.searchParams.set("instance", a.instance);
 
+  const notes: Message["notes"] = [];
+  if (closed) notes.push({ text: t.closedNote });
+  if (test) notes.push({ text: t.testNote, subtle: true });
+  return {
+    state: a.state, rule: a.rule, service: a.service, instance: a.instance, key: a.key,
+    severity: firing ? "critical" : closed ? "warning" : "good",
+    title, facts, notes, link: { title: t.open, url: url.toString() }, time: new Date().toISOString(), test,
+  };
+}
+
+const TEAMS_COLOR = { critical: "Attention", warning: "Warning", good: "Good" } as const;
+
+export function teamsCard(m: Message) {
   const body: object[] = [
-    { type: "RichTextBlock", inlines: [{ type: "TextRun", text: title, weight: "Bolder", size: "Medium", color: firing ? "Attention" : closed ? "Warning" : "Good" }] },
-    { type: "FactSet", facts: facts.map(([title, value]) => ({ title, value })) },
+    { type: "RichTextBlock", inlines: [{ type: "TextRun", text: m.title, weight: "Bolder", size: "Medium", color: TEAMS_COLOR[m.severity] }] },
+    { type: "FactSet", facts: m.facts.map(([title, value]) => ({ title, value })) },
+    ...m.notes.map((n) => ({ type: "TextBlock", text: n.text, wrap: true, ...(n.subtle && { isSubtle: true }) })),
   ];
-  if (closed) body.push({ type: "TextBlock", text: t.closedNote, wrap: true });
-  if (test) body.push({ type: "TextBlock", text: t.testNote, wrap: true, isSubtle: true });
 
   // Message envelope accepted by both Teams Workflows webhooks and legacy Office 365 connectors.
   return {
@@ -226,11 +252,29 @@ export function buildCard(a: Alert, { locale, baseUrl, test }: CardOptions) {
           type: "AdaptiveCard",
           version: "1.4",
           body,
-          actions: [{ type: "Action.OpenUrl", title: t.open, url: url.toString() }],
+          actions: [{ type: "Action.OpenUrl", title: m.link.title, url: m.link.url }],
         },
       },
     ],
   };
+}
+
+export const buildCard = (a: Alert, opts: CardOptions) => teamsCard(buildMessage(a, opts));
+
+/** The made-up alert behind test messages (`pnpm alerts:test` and the channels page); send it with `test: true`. */
+export const SAMPLE_ALERT: Alert = {
+  key: "test", rule: "service_critical", state: "firing", service: "sample-api", instance: "sample-api-1", n: 1234, errorPct: 7.5, p95: 2450,
+};
+
+const DEFAULT_BASE_URL = "http://localhost:3000";
+/** Message options from ALERT_LOCALE and EVERSCOPE_URL; an unusable URL falls back to the default instead of stopping alerts. */
+export function envOptions(): CardOptions {
+  let baseUrl = process.env.EVERSCOPE_URL?.trim() || DEFAULT_BASE_URL;
+  if (!["http:", "https:"].includes(URL.parse(baseUrl)?.protocol ?? "")) {
+    console.error(`[alerts] EVERSCOPE_URL must be an http(s) URL such as https://apm.example.com; alert links use ${DEFAULT_BASE_URL}`);
+    baseUrl = DEFAULT_BASE_URL;
+  }
+  return { locale: alertLocale(process.env.ALERT_LOCALE), baseUrl };
 }
 
 /** The webhook URL if usable: https, or http only to localhost for local testing. */
@@ -242,16 +286,19 @@ export function webhookUrl(raw: string | undefined): URL | undefined {
   return undefined;
 }
 
-/** POST a card; throws on non-2xx (Workflows answers 202). Errors never include the URL (it is a secret). */
-export async function send(url: URL, card: object): Promise<number> {
+/** POST a payload as JSON; throws on anything but 2xx (redirects included, they are not followed). Errors never include the URL (it is a secret). */
+export async function send(url: URL, payload: object): Promise<number> {
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal: AbortSignal.timeout(10_000) });
+    res = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), redirect: "manual", signal: AbortSignal.timeout(10_000),
+    });
   } catch (err) {
     const cause = (err as { cause?: { code?: string } }).cause?.code;
-    throw new Error(`Teams webhook request failed: ${(err as Error).name}${cause ? ` (${cause})` : ""}`);
+    throw new Error(`webhook request failed: ${(err as Error).name}${cause ? ` (${cause})` : ""}`);
   }
-  if (!res.ok) throw new Error(`Teams webhook answered ${res.status}`);
+  await res.body?.cancel().catch(() => {}); // never read: frees the connection
+  if (!res.ok) throw new Error(`webhook answered ${res.status}`);
   return res.status;
 }
 

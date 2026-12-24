@@ -3,8 +3,8 @@
 everscope는 서비스 장애나 인스턴스 응답 없음을 감지하면 Teams 채널로 Adaptive Card를 보냅니다.
 대시보드를 보고 있지 않아도 채널에서 바로 상황을 알 수 있고, 카드의 버튼을 누르면 해당 서비스 화면이 열립니다.
 
-- 켜는 조건: 서버 환경변수 `TEAMS_WEBHOOK_URL`이 있을 때만 동작합니다. 없으면 알림 기능 전체가 꺼져 있습니다.
-- 관련 코드: `lib/alerts.ts`(규칙 판정·카드 생성·전송), `lib/alerts-run.ts`(주기 실행·이력 저장), `instrumentation.ts`(서버 시작 시 기동), `scripts/send-test-alert.ts`(테스트 발송)
+- 알림 평가와 이력 기록은 채널 설정과 관계없이 항상 동작합니다. Teams로 받으려면 화면에서 Teams 채널을 추가하거나([알림 채널](alert-channels.md)) 서버 환경변수 `TEAMS_WEBHOOK_URL`을 설정합니다. 이 문서는 URL을 만드는 법과 환경변수 방식을 설명합니다.
+- 관련 코드: `lib/alerts.ts`(규칙 판정·카드 생성·전송), `lib/alerts-run.ts`(주기 실행·이력 저장), `lib/alert-delivery.ts`(채널별 전송·재시도), `instrumentation.ts`(서버 시작 시 기동), `scripts/send-test-alert.ts`(테스트 발송)
 
 ## 1. Teams에서 웹훅 URL 만들기
 
@@ -14,7 +14,7 @@ Teams의 **Workflows**(Power Automate)로 웹훅을 만듭니다.
 1. 알림을 받을 Teams 채널에서 채널 이름 옆 `…` → **Workflows**를 엽니다.
 2. 템플릿 **"웹후크 요청이 수신되면 채널에 게시"**(Post to a channel when a webhook request is received)를 고릅니다.
 3. 워크플로 이름(예: `everscope 알림`)을 정하고, 게시할 팀과 채널을 확인한 뒤 만듭니다.
-4. 마지막 화면에 나오는 **HTTP POST URL**을 복사합니다. 이 URL이 `TEAMS_WEBHOOK_URL`입니다.
+4. 마지막 화면에 나오는 **HTTP POST URL**을 복사합니다. 이 URL을 알림 채널 화면이나 `TEAMS_WEBHOOK_URL`에 넣습니다.
 
 > 이 URL을 아는 사람은 누구나 그 채널에 글을 올릴 수 있습니다. 비밀번호처럼 다루고 저장소에 커밋하거나 메신저에 붙여 넣지 마세요.
 > 유출이 의심되면 Teams의 Workflows 관리 화면에서 워크플로를 삭제하고 새로 만든 뒤 URL을 교체하세요.
@@ -23,10 +23,12 @@ Teams의 **Workflows**(Power Automate)로 웹훅을 만듭니다.
 
 ## 2. everscope 설정
 
+알림 채널 화면(`/ko/alerts/channels`)에서 종류 **Teams**로 추가하면 재시작 없이 다음 평가부터 적용됩니다. 환경변수로 설정하려면 아래를 따르세요.
+
 everscope 서버의 환경변수(로컬에서는 프로젝트 루트의 `.env`, `.gitignore`에 포함되어 있음)에 설정합니다.
 
 ```bash
-TEAMS_WEBHOOK_URL=https://...          # 필수. 1단계에서 복사한 URL
+TEAMS_WEBHOOK_URL=https://...          # 1단계에서 복사한 URL. 화면에 읽기 전용 '환경 변수' 채널로 표시
 EVERSCOPE_URL=https://apm.example.com  # 카드의 "everscope에서 보기" 버튼이 여는 주소 (기본 http://localhost:3000)
 ALERT_INTERVAL_SEC=60                  # 규칙 평가 주기(초). 기본 60, 최소 15, 최대 86400
 ALERT_LOCALE=ko                        # 카드 언어 ko | en (기본 ko)
@@ -34,8 +36,8 @@ ALERT_LOCALE=ko                        # 카드 언어 ko | en (기본 ko)
 
 | 변수 | 잘못 넣었을 때 |
 |---|---|
-| `TEAMS_WEBHOOK_URL` | `https://`가 아니면 알림이 꺼지고 서버 로그에 `[alerts] TEAMS_WEBHOOK_URL must be an https URL` 출력. 로컬 테스트용 `http://localhost`, `http://127.0.0.1`만 예외 |
-| `EVERSCOPE_URL` | http(s) 주소가 아니면 알림이 꺼지고 로그에 원인 출력. 운영에서는 사용자가 브라우저로 여는 실제 주소를 넣으세요 (설정하지 않으면 카드 버튼이 localhost로 연결됨) |
+| `TEAMS_WEBHOOK_URL` | `https://`가 아니면 이 채널만 무시하고(평가와 다른 채널은 계속 동작) 서버 로그에 `[alerts] TEAMS_WEBHOOK_URL must be an https URL` 출력. 로컬 테스트용 `http://localhost`, `http://127.0.0.1`만 예외 |
+| `EVERSCOPE_URL` | http(s) 주소가 아니면 로그에 원인을 출력하고 `http://localhost:3000`으로 링크. 운영에서는 사용자가 브라우저로 여는 실제 주소를 넣으세요 (설정하지 않으면 카드 버튼이 localhost로 연결됨) |
 | `ALERT_INTERVAL_SEC` | 숫자가 아니면 60, 15 미만이면 15로 처리 |
 | `ALERT_LOCALE` | `en`이 아니면 모두 `ko` |
 
@@ -49,7 +51,7 @@ pnpm alerts:test
 출력은 결과만 보여 주고 URL은 찍지 않습니다.
 
 - `OK: webhook answered 202` → 성공. Workflows 웹훅은 202(Accepted)로 답하며, 카드는 몇 초 안에 채널에 올라옵니다.
-- `FAILED: Teams webhook answered 4xx/5xx` → 아래 [문제 해결](#문제-해결) 참고
+- `FAILED: webhook answered 4xx/5xx` → 아래 [문제 해결](#문제-해결) 참고
 - `TEAMS_WEBHOOK_URL is not set or not an https URL` → `.env` 값 확인
 
 ## 4. 서버 재시작
@@ -106,9 +108,9 @@ pnpm alerts:test
 
 ## 이력과 중복 방지
 
-발송한 상태 변화는 ClickHouse `everscope_alerts` 테이블에 기록되고 30일 뒤 자동 삭제됩니다.
+감지한 상태 변화는 채널 유무나 전송 성공 여부와 관계없이 ClickHouse `everscope_alerts` 테이블에 기록되고 30일 뒤 자동 삭제됩니다.
 서버를 재시작해도 이 기록을 보고 이어서 판단하므로 같은 알림을 다시 보내지 않습니다.
-전송이 실패하면 기록하지 않으므로 다음 주기에 다시 보냅니다.
+전송이 실패하면 그 채널만 다음 주기에 다시 보냅니다(횟수 제한과 재시작 시 동작은 [전송과 재시도](alert-channels.md#전송과-재시도) 참고).
 
 최근 이력 확인:
 
@@ -155,7 +157,7 @@ docker compose start kotlin-api-2   # 다시 수신 → [해소]
 - **알림 이력**: 발생과 그다음 해소를 한 건으로 묶어 시작·종료(진행 중)·지속 시간을 보여 줍니다. 인스턴스가 다시 보고하지 않고 끝난 건은 카드처럼 **추적 종료**로 표시합니다. `?range=24h|7d|30d`(기본 7d), `?rule=service_critical|instance_down`으로 거르며 최근 200건까지 표시합니다.
 - **요약**: 기간 안의 규칙별 건수와 발생 시간 합계
 
-`TEAMS_WEBHOOK_URL`이 없는 서버에서는 평가가 돌지 않으므로 화면 위에 안내가 나옵니다(값은 표시하지 않음).
+보낼 수 있는 채널이 없으면 기록만 되고 전송되지 않는다는 안내가 화면 위에 나옵니다.
 
 **규칙 설정**(`/ko/alerts/settings`)에서 서비스별로 다음을 바꿀 수 있습니다. 로그인한 사용자는 누구나 바꿀 수 있고, 마지막으로 바꾼 사람과 시각이 남습니다.
 
@@ -185,7 +187,7 @@ docker compose start kotlin-api-2   # 다시 수신 → [해소]
 
 ## 제한 사항
 
-- 평가는 everscope 앱 프로세스 안에서 돕니다. 서버를 여러 대로 띄우면 **각 서버가 따로 알림을 보냅니다**. 스케일 아웃할 때는 알림을 한 대에서만 켜거나(나머지는 `TEAMS_WEBHOOK_URL` 미설정) 평가를 별도 작업으로 옮기세요.
+- 평가는 everscope 앱 프로세스 안에서 돕니다. 서버를 여러 대로 띄우면 **각 서버가 따로 알림을 보냅니다**. 스케일 아웃할 때는 everscope를 한 대만 실행하거나 평가를 별도 작업으로 옮기세요.
 - 해소되지 않은 알림을 일정 간격으로 다시 알려 주는 리마인더는 아직 없습니다.
 - 에러율·p95·최소 트랜잭션은 서비스별로 바꿀 수 있지만(위 "규칙 설정"), 판정 구간(5분)과 응답 없음 기준(60초)은 코드 상수입니다.
-- 채널은 하나만 지정할 수 있습니다. 서비스별로 다른 채널에 보내는 기능은 없습니다.
+- 모든 알림이 켜져 있는 모든 채널로 갑니다. 서비스별로 다른 채널에 보내는 기능은 없습니다.

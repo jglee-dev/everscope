@@ -1,5 +1,5 @@
 // `pnpm alerts:test`: send one sample card marked TEST to TEAMS_WEBHOOK_URL. Prints only the outcome, never the URL.
-import { alertLocale, buildCard, send, webhookUrl } from "../lib/alerts.ts";
+import { buildCard, envOptions, SAMPLE_ALERT, send, webhookUrl } from "../lib/alerts.ts";
 
 const url = webhookUrl(process.env.TEAMS_WEBHOOK_URL);
 if (!url) {
@@ -7,10 +7,7 @@ if (!url) {
   process.exit(1);
 }
 
-const card = buildCard(
-  { key: "test", rule: "service_critical", state: "firing", service: "sample-api", instance: "sample-api-1", n: 1234, errorPct: 7.5, p95: 2450 },
-  { locale: alertLocale(process.env.ALERT_LOCALE), baseUrl: process.env.EVERSCOPE_URL || "http://localhost:3000", test: true },
-);
+const card = buildCard(SAMPLE_ALERT, { ...envOptions(), test: true });
 try {
   console.log(`OK: webhook answered ${await send(url, card)}`);
 } catch (err) {

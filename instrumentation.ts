@@ -3,8 +3,6 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { startRollups } = await import("./lib/rollups");
   startRollups();
-  if (process.env.TEAMS_WEBHOOK_URL) {
-    const { startAlerts } = await import("./lib/alerts-run");
-    startAlerts();
-  }
+  const { startAlerts } = await import("./lib/alerts-run");
+  startAlerts();
 }

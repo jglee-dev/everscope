@@ -37,17 +37,17 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts/s
           const error = one(sp.error) as RuleError | undefined;
           const service = one(sp.for)?.slice(0, 200);
           // The alerts view (scope, range, rule) rides along so "back" restores it; the table itself is not filtered.
-          const back = `/${locale}/alerts${alertSearch(parseAlertParams(sp))}`;
+          const search = alertSearch(parseAlertParams(sp));
           return (
             <>
               <div className="flex flex-col gap-1">
-                <Link href={back} className="text-sm text-sky-700 hover:underline dark:text-sky-400">
+                <Link href={`/${locale}/alerts${search}`} className="text-sm text-sky-700 hover:underline dark:text-sky-400">
                   {t.back}
                 </Link>
                 <h1 className="text-xl font-semibold">{t.settingsTitle}</h1>
                 <p className="text-sm opacity-70">{t.settingsNote}</p>
               </div>
-              <OffNote text={t.offNote} />
+              <OffNote locale={locale} t={dict.channels} search={search} />
               {error && Object.hasOwn(t.errors, error) ? (
                 <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
                   {service && `${service}: `}

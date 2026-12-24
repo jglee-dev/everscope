@@ -65,7 +65,7 @@ pnpm e2e                                # 기본 http://localhost:3000, 다른 �
 
 - 화면 목록(`e2e/pages.spec.ts`의 `PAGES`)을 `/ko`·`/en` 둘 다, 1440x900과 1280x800(한 화면 레이아웃의 최소 크기) 관리자로 엽니다: 응답 OK·로그인으로 리다이렉트 없음, 페이지 에러·콘솔 에러 없음, 로딩 스켈레톤이 사라진 뒤 실패 문구(`데이터를 불러오지 못했습니다` 등) 없음, 한 화면에 맞음(문서 스크롤 없음), `/en`에 한글 없음(언어 선택의 `한국어` 제외).
 - 트레이스·엔드포인트·에러·SQL/HTTP 호출 목록의 첫 행 상세 화면, 최근 30분 절대 기간(`from`/`to`)과 서비스 7일(롤업) 화면도 같은 검사를 합니다. 목록이 비어 있으면 상세 테스트는 건너뜁니다(skip).
-- 뷰어로는 일반 화면이 열리는지, 사용자 관리·알림 설정·SLO의 관리자 전용 폼/버튼과 사용자 관리 링크가 보이지 않고 읽기 전용 안내가 나오는지 확인합니다.
+- 뷰어로는 일반 화면이 열리는지, 사용자 관리·알림 설정·알림 채널·SLO의 관리자 전용 폼/버튼과 사용자 관리 링크가 보이지 않고 읽기 전용 안내가 나오는지 확인합니다.
 - 시작할 때 `.env`의 ClickHouse 설정으로 임시 사용자 두 명(`e2e-admin-<랜덤>`, `e2e-viewer-<랜덤>`, 랜덤 비밀번호)을 만들어 로그인 화면으로 로그인하고, 끝나면 그 두 명만 지웁니다.
 - CI(`.github/workflows/ci.yml`의 `e2e` job)는 샘플 스택을 띄우고 `pnpm build` 후 `pnpm start`로 돌립니다. 실패하면 `playwright-report`가 artifact로 올라갑니다.
 
@@ -147,21 +147,23 @@ EVERSCOPE_ACTIVE_INTERVAL=5 EVERSCOPE_ACTIVE_MIN_MS=0 \
 레코드는 일반 로그로 저장되므로 로그 화면에도 보이고, 인스턴스·주기마다 최대 200건씩 저장량이 늡니다.
 node-api 등 JVM이 아닌 서비스는 보고하지 않습니다. 샘플에서는 loadgen이 kotlin-api의 `/reports`(1~10초)를 계속 호출합니다.
 
-## Teams 알림
+## 알림
 
-장애가 나면 대시보드를 보고 있지 않아도 Teams 채널로 카드가 옵니다. `TEAMS_WEBHOOK_URL`이 있을 때만 켜집니다.
-자세한 연동 방법, 카드 종류, 로컬 테스트, 문제 해결은 [docs/teams-webhook.md](docs/teams-webhook.md)를 보세요.
+서버가 떠 있는 동안 규칙을 항상 평가하고 상태 변화를 **알림** 화면(`/ko/alerts`)에 기록합니다. **알림 채널**(`/ko/alerts/channels`)에서 Teams, Slack, Discord, 웹훅(JSON)을 추가하면 켜진 채널 모두로 보냅니다.
+채널 추가 방법, JSON 형식, 재시도와 제한은 [docs/alert-channels.md](docs/alert-channels.md), Teams URL 만들기와 카드 종류, 로컬 테스트는 [docs/teams-webhook.md](docs/teams-webhook.md)를 보세요.
+
+환경 변수로 Teams 채널 하나를 지정할 수도 있습니다(화면에는 읽기 전용으로 표시).
 
 1. Teams 채널 → `…` → **Workflows** → "Post to a channel when a webhook request is received"(웹후크 요청이 수신되면 채널에 게시) 템플릿으로 워크플로를 만들고, 마지막에 나오는 URL을 복사합니다. (레거시 Office 365 Incoming Webhook 커넥터는 Microsoft가 폐기 중이므로 Workflows를 쓰세요)
 2. `.env`에 설정 (URL은 비밀번호처럼 다루고 커밋하지 마세요)
    ```bash
-   TEAMS_WEBHOOK_URL=https://...        # 필수. https만 허용 (로컬 테스트용 http://localhost 예외)
-   EVERSCOPE_URL=https://apm.example.com # 카드의 "everscope에서 보기" 링크 기준 주소 (기본 http://localhost:3000)
+   TEAMS_WEBHOOK_URL=https://...        # 선택. https만 허용 (로컬 테스트용 http://localhost 예외)
+   EVERSCOPE_URL=https://apm.example.com # 메시지의 "everscope에서 보기" 링크 기준 주소 (기본 http://localhost:3000)
    ALERT_INTERVAL_SEC=60                # 평가 주기 (기본 60, 최소 15)
-   ALERT_LOCALE=ko                      # 카드 언어 ko | en
+   ALERT_LOCALE=ko                      # 메시지 언어 ko | en
    ```
 3. `pnpm alerts:test` — [테스트] 표시된 샘플 카드를 한 장 보내 웹훅을 확인합니다 (응답 코드만 출력).
-4. 서버(`pnpm start` / `pnpm dev`)를 다시 시작하면 주기적으로 평가합니다.
+4. 서버(`pnpm start` / `pnpm dev`)를 다시 시작하면 적용됩니다.
 
 | 규칙 | 조건 |
 |---|---|
@@ -169,7 +171,7 @@ node-api 등 JVM이 아닌 서비스는 보고하지 않습니다. 샘플에서�
 | SLO 빠른 소진 | SLO의 1시간·5분 소진율이 모두 14.4배 이상 (Google SRE 다중 윈도 기준). 서비스 음소거와 최소 트랜잭션(직전 5분 요청 수)을 따르며, 둘 중 하나라도 내려가면 해소 |
 | 인스턴스 응답 없음 | 최근 15분 안에 보였던 인스턴스가 60초 넘게 데이터(트레이스·로그·지표)를 보내지 않음. 같은 서비스에 그 뒤(2분 여유)로 새 인스턴스가 떠 있으면 재시작·배포로 id가 바뀐 것으로 보고 알리지 않습니다 |
 
-상태가 바뀔 때만 보냅니다: 발생 시 한 번, 해소 시 한 번(지속 시간 포함). 이력은 ClickHouse `everscope_alerts` 테이블(30일 보관)에 남아 서버를 재시작해도 중복 발송하지 않습니다. 전송에 실패하면 기록하지 않고 다음 주기에 다시 보냅니다.
+상태가 바뀔 때만 보냅니다: 발생 시 한 번, 해소 시 한 번(지속 시간 포함). 이력은 ClickHouse `everscope_alerts` 테이블(30일 보관)에 남아 서버를 재시작해도 중복 발송하지 않습니다. 전송에 실패하면 그 채널만 다음 주기에 다시 보냅니다.
 15분 넘게 데이터가 없거나 새 인스턴스로 교체된 인스턴스는 "추적 종료"(노란색) 카드로 닫습니다. 정상 복구가 아닐 수 있으니 확인하세요.
 
 주의: 평가는 앱 프로세스 안에서 돌기 때문에 everscope를 여러 대(레플리카)로 띄우면 각자 알림을 보냅니다. 스케일 아웃 시에는 평가를 한 곳(cron/리더)으로 옮기세요. 미해소 알림의 반복 알림(리마인더)은 아직 없습니다.
@@ -179,7 +181,7 @@ node-api 등 JVM이 아닌 서비스는 보고하지 않습니다. 샘플에서�
 모든 화면과 API(`/api/*`)는 로그인해야 볼 수 있습니다. 사내 LDAP/SSO 연동 없이 아이디·비밀번호만 씁니다. 사용자는 ClickHouse `everscope_users` 테이블에 저장되며(비밀번호는 scrypt 해시), 테이블은 첫 로그인 때 자동으로 만들어집니다.
 
 ```bash
-AUTH_SECRET=...            # 필수. 32자 이상 임의 문자열 (예: openssl rand -base64 36). 세션 쿠키 서명 키
+AUTH_SECRET=...            # 필수. 32자 이상 임의 문자열 (예: openssl rand -base64 36). 세션 쿠키 서명 키이자 알림 채널 URL 암호화 키(바꾸면 URL을 다시 입력해야 함)
 ADMIN_USERNAME=admin       # 선택. 사용자가 한 명도 없을 때 첫 로그인 시도에서 이 계정을 만듭니다
 ADMIN_PASSWORD=...         # 선택. 10자 이상. 첫 계정이 생긴 뒤에는 쓰이지 않으니 지워도 됩니다
 TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwarded-For의 마지막 값(프록시가 붙인 값)을 클라이언트 IP로 씁니다
@@ -228,7 +230,8 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `app/api/xview/` — X-View 폴링 API
 - `i18n/` — 다국어 (ko, en). 화면별 파일, `ko: typeof en`으로 누락 키는 타입 에러
 - `lib/clickhouse.ts` — ClickHouse HTTP 쿼리 (파라미터 바인딩)
-- `lib/alerts.ts`, `lib/alerts-run.ts`, `instrumentation.ts` — Teams 알림 (규칙·카드 / 주기 실행)
+- `lib/alerts.ts`, `lib/alerts-run.ts`, `instrumentation.ts` — 알림 (규칙·Teams 카드 / 주기 실행)
+- `lib/alert-channels.ts`, `lib/alert-formats.ts`, `lib/alert-delivery.ts` — 알림 채널 (저장·암호화 / Slack·Discord·JSON 형식 / 전송·재시도)
 - `proxy.ts`, `lib/auth/` — 로케일 리다이렉트(`Accept-Language`)와 로그인 검사, 세션·비밀번호·사용자 관리 ([인증](#인증))
 - `app/(auth)/[lang]/login/` — 로그인 화면 (앱 셸 없이 별도 루트 레이아웃)
 - `scripts/users.ts` — `pnpm user:*` CLI
@@ -238,4 +241,4 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
 - `Dockerfile`, `deploy/` — 운영 스택 (앱 이미지, compose, Collector 토큰 인증, 설정 백업). [운영 설치](#운영-설치)
 
-환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [Teams 알림](#teams-알림), 인증은 [인증](#인증) 참고)
+환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [알림](#알림), 인증은 [인증](#인증) 참고)

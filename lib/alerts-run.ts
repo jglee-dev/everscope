@@ -1,10 +1,12 @@
-// In-process alert scheduler (Node runtime only; started from instrumentation.ts when TEAMS_WEBHOOK_URL is set).
+// In-process alert scheduler (Node runtime only; started from instrumentation.ts, with or without a channel to send to).
 // shortcut: with several app replicas each one evaluates and sends, so alerts repeat per replica;
 // move evaluation to a single scheduler (cron job or leader election) when scaling out.
 import { exec, query } from "@/lib/clickhouse";
 import { INSTANCE_COL } from "@/lib/scope";
-import { alertLocale, buildCard, evaluate, send, webhookUrl, type CardOptions, type InstanceRow, type Latest, type ServiceRow } from "@/lib/alerts";
+import { buildMessage, envOptions, evaluate, type CardOptions, type InstanceRow, type Latest, type Message, type ServiceRow } from "@/lib/alerts";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
+import { envChannel, ensureChannelTables, loadChannels, recordDelivery, usable, type Channel } from "@/lib/alert-channels";
+import { createDelivery } from "@/lib/alert-delivery";
 import { ensureSloTable, loadSlos, SLO_LIMIT, sloBurns, statsSql, type SloStats } from "@/lib/slo";
 import { ensureErrorStatusTable, loadResolvedGroups } from "@/lib/error-status";
 import { anomalySql, detect, type AnomalyRow } from "@/lib/anomaly";
@@ -34,8 +36,8 @@ GROUP BY service, instance`;
 
 const LATEST = `
 SELECT key, argMax(rule, ts) AS rule, argMax(service, ts) AS service, argMax(instance, ts) AS instance,
-  argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age, argMaxIf(summary, ts, state = 'firing') AS fired
-FROM everscope_alerts
+  argMax(state, ts) AS state, dateDiff('second', max(ts), now64(3)) AS age, argMaxIf(summary, ts, a.state = 'firing') AS fired -- a.state: the column, not the argMax alias above
+FROM everscope_alerts AS a
 WHERE ts >= now() - INTERVAL 30 DAY -- the whole TTL, as the history page: alerts open longer (muted, rule off) must still resolve
 GROUP BY key`;
 
@@ -84,11 +86,24 @@ async function baselineRows() {
   }
 }
 
+// The last channel list read: a failed read must neither stop evaluation nor drop pending retries.
+let channels: Channel[] = envChannel();
+async function readChannels() {
+  try {
+    await ensureChannelTables();
+    channels = await loadChannels();
+  } catch (err) {
+    console.error(`[alerts] channels not read, using the previous list: ${message(err)}`);
+  }
+}
+
+const deliver = createDelivery();
+
 // Services with anomalies at the previous tick (the anomaly rule fires on the second in a row).
 // shortcut: kept in memory, so a restart delays a new anomaly alert by one tick; open alerts are unaffected (they live in everscope_alerts).
 let pending = new Set<string>();
 
-async function tick(url: URL, opts: CardOptions) {
+async function tick(opts: CardOptions) {
   await ensureAlertTables();
   const [services, instances, latest, rules, slos, errors, baselines] = await Promise.all([
     query<ServiceRow>(SERVICES),
@@ -98,9 +113,11 @@ async function tick(url: URL, opts: CardOptions) {
     sloRows(),
     resolvedGroups(),
     baselineRows(),
+    readChannels(), // every tick too, so a disabled or deleted channel drops its pending retries
   ]);
   const alerts = evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors, baselines, pending);
   pending = new Set(baselines?.filter((b) => b.anomalies.length).map((b) => b.service));
+  const messages: Message[] = [];
   for (const a of alerts) {
     const summary =
       a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms`
@@ -109,13 +126,19 @@ async function tick(url: URL, opts: CardOptions) {
       : a.rule === "anomaly" ? a.anomalies?.map((x) => `${x.kind}=${+x.cur.toFixed(1)}/${+x.base.toFixed(1)}`).join(" ") || "none"
       : `ago=${a.ago ?? "-"}s`;
     try {
-      await send(url, buildCard(a, opts));
-      // Recorded only after a successful send, so a failed send is retried next tick.
+      const m = buildMessage(a, opts); // before the insert: a recorded alert is never detected again, so it must be sendable
+      // Recorded first, whatever happens to its delivery; not recorded = detected again on the next tick, so not sent either.
       await exec(INSERT, { key: a.key, rule: a.rule, service: a.service, instance: a.instance, state: a.state, summary });
-      console.log(`[alerts] sent ${a.state} ${a.key}`);
+      messages.push(m);
+      console.log(`[alerts] ${a.state} ${a.key}`);
     } catch (err) {
-      console.error(`[alerts] ${a.state} ${a.key} not sent: ${message(err)}`);
+      console.error(`[alerts] ${a.state} ${a.key} not recorded: ${message(err)}`);
     }
+  }
+
+  for (const r of await deliver(channels.filter(usable), messages)) {
+    if (r.error || r.lost) console.error(`[alerts] channel ${r.id}: ${r.error || "delivered"}${r.lost ? `; gave up on ${r.lost} alert(s)` : ""}`);
+    await recordDelivery(r.id, r.error).catch((err) => console.error(`[alerts] channel ${r.id}: result not stored: ${message(err)}`));
   }
 }
 
@@ -124,17 +147,8 @@ export function startAlerts() {
   if (g.__everscopeAlerts) return; // register() can run again on dev HMR
   g.__everscopeAlerts = true;
 
-  const url = webhookUrl(process.env.TEAMS_WEBHOOK_URL);
-  if (!url) {
-    console.error("[alerts] TEAMS_WEBHOOK_URL must be an https URL; Teams alerts disabled");
-    return;
-  }
-  const baseUrl = process.env.EVERSCOPE_URL || "http://localhost:3000";
-  if (!["http:", "https:"].includes(URL.parse(baseUrl)?.protocol ?? "")) {
-    console.error("[alerts] EVERSCOPE_URL must be an http(s) URL such as https://apm.example.com; Teams alerts disabled");
-    return;
-  }
-  const opts: CardOptions = { locale: alertLocale(process.env.ALERT_LOCALE), baseUrl };
+  if (channels.some((c) => !c.url)) console.error("[alerts] TEAMS_WEBHOOK_URL must be an https URL; ignored");
+  const opts = envOptions();
   // Capped at a day: above ~24.8 days setInterval overflows and fires every 1 ms.
   const sec = Math.min(86_400, Math.max(15, Number(process.env.ALERT_INTERVAL_SEC) || 60));
   let running = false;
@@ -142,7 +156,7 @@ export function startAlerts() {
     if (running) return; // previous tick still in flight
     running = true;
     try {
-      await tick(url, opts);
+      await tick(opts);
     } catch (err) {
       console.error(`[alerts] evaluation failed: ${message(err)}`);
     } finally {
@@ -151,5 +165,5 @@ export function startAlerts() {
   };
   setInterval(run, sec * 1000).unref();
   void run();
-  console.log(`[alerts] Teams alerts on, every ${sec}s`);
+  console.log(`[alerts] evaluating every ${sec}s`);
 }

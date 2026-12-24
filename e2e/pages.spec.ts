@@ -1,6 +1,7 @@
 // Browser smoke test of every page, as checked by hand: loads, no errors, fits one screen (1440x900 and the smallest fit screen, 1280x800), /en has no Korean.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import * as alertsPage from "../i18n/alerts-page.ts";
+import * as channels from "../i18n/channels.ts";
 import * as common from "../i18n/common.ts";
 import * as errors from "../i18n/errors.ts";
 import * as logs from "../i18n/logs.ts";
@@ -29,6 +30,7 @@ const PAGES = [
   "/slo",
   "/alerts",
   "/alerts/settings",
+  "/alerts/channels",
   "/settings/users",
   "/account",
   "/services/kotlin-api",
@@ -124,6 +126,7 @@ const ADMIN_ONLY: { path: string; control: (page: Page, lang: Lang) => Locator; 
   { path: "", control: (p, l) => p.locator(`a[href="/${l}/settings/users"]`), readOnly: false },
   { path: "/settings/users", control: (p, l) => p.getByRole("form", { name: users[l].addTitle }), readOnly: true },
   { path: "/alerts/settings", control: (p, l) => p.getByRole("button", { name: alertsPage[l].set.save, exact: true }), readOnly: true },
+  { path: "/alerts/channels", control: (p, l) => p.getByRole("form", { name: channels[l].addTitle }), readOnly: true },
   { path: "/slo", control: (p, l) => p.locator("summary", { hasText: slo[l].add }), readOnly: true },
 ];
 
