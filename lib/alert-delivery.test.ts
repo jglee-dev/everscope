@@ -70,5 +70,6 @@ test("send: 2xx only, redirects not followed, errors without the URL", async () 
   } finally {
     server.close();
   }
-  await assert.rejects(to("202/secret"), (e: Error) => /^webhook request failed: TypeError \(ECONN(REFUSED|RESET)\)$/.test(e.message));
+  // Any code: a pooled connection the closing server drops reports UND_ERR_SOCKET instead of ECONNREFUSED.
+  await assert.rejects(to("202/secret"), { message: /^webhook request failed: TypeError \([A-Z_]+\)$/ });
 });
