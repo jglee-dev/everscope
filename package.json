@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test",
+    "test:masking": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/check-masking.ts",
     "e2e": "playwright test",
     "alerts:test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/send-test-alert.ts",
     "user:add": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/users.ts add",

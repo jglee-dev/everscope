@@ -1,0 +1,139 @@
+# Masks secrets and personal data before anything is stored. Shared by otel/collector.yaml (dev) and
+# deploy/collector.yaml (production): both are started with this file as a second --config. See docs/masking.md.
+# To add a rule: an attribute key goes in blocked_key_patterns, a text pattern in &rules. blocked_key_patterns does not
+# look inside text: to mask name=value and "name":"value" too, also add the name to those rules in &rules.
+# Then run `pnpm test:masking`. Syntax: RE2 (no lookaround); in &rules write \ as \\, " as \" and $ as $$.
+processors:
+  # 1. By attribute key: the whole value becomes **** (span, event, log, datapoint, scope and resource attributes, map log bodies).
+  redaction/keys:
+    allow_all_keys: true
+    summary: silent
+    blocked_key_patterns:
+      # "Ends with", so counters such as gen_ai.usage.input_tokens stay.
+      - '(?i)(authorization|cookies?|password|passwd|passphrase|pwd|secret|token|jwt|credentials?|signature)$$'
+      - '(?i)(api|access|private|secret|service|app|auth|signing|encryption)[_.-]?key$$'
+      - '(?i)sess(ion)?[_.-]?id$$'
+      # Bind values, when an instrumentation is told to capture them.
+      - '^db\.(query|operation)\.parameter\.'
+
+  # 2. By pattern, inside any text.
+  transform/mask:
+    # A failing statement is logged and skipped; `propagate` would drop the whole batch, `silent` would hide it.
+    error_mode: ignore
+    trace_statements:
+      # The ids the app filters and groups by never change, even if they look like an email address.
+      # Kept on the resource itself, as base64 so no rule matches: shared_cache is one cache for all resources of a request.
+      - &keep_ids
+        context: resource
+        statements:
+          - set(attributes["everscope.name"], Base64Encode(attributes["service.name"])) where IsString(attributes["service.name"])
+          - set(attributes["everscope.instance"], Base64Encode(attributes["service.instance.id"])) where IsString(attributes["service.instance.id"])
+          - set(attributes["everscope.version"], Base64Encode(attributes["service.version"])) where IsString(attributes["service.version"])
+      - &resource
+        context: resource
+        statements: &rules
+          # Arrays and maps become the same JSON text the ClickHouse exporter would write, so the patterns see them too.
+          - stringify_all(attributes)
+          # PEM private keys (also cut off before the END line)
+          - |-
+            replace_all_patterns(attributes, "value", "(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|\\z)", "****")
+          # user:password@ in URLs, Oracle thin and Go MySQL connection strings
+          - |-
+            replace_all_patterns(attributes, "value", "(://)[^\\s/?#\"'<>\\\\]+@|(:thin:)[^\\s@\"']+@|[^\\s:@/\"'(]+:[^\\s@/\"']+@((?:tcp|unix)\\()", "$${1}$${2}****@$${3}")
+          # JWT
+          - |-
+            replace_all_patterns(attributes, "value", "(\\b|%[0-9A-Fa-f]{2})eyJ[\\w-]{10,}(?:\\.[\\w-]*)+", "$${1}****")
+          # Bearer / Basic credentials; the value must look like one ("basic authentication failed" stays)
+          - |-
+            replace_all_patterns(attributes, "value", "\\b((?i:bearer))(?::|\\s|%20|\\+)+(?:[\\w.~+/=-]{4,}(?:[0-9=+/_~]|[.-]\\w|[a-z][A-Z])|(?:[0-9=+/_~]|[a-z][A-Z])[\\w.~+/=-]{4})[\\w.~+/=-]*", "$${1} ****")
+          - |-
+            replace_all_patterns(attributes, "value", "\\b((?i:basic))(?:\\s|%20|\\+)+(?:[A-Za-z0-9+/=]{4,}(?:[0-9=+/]|[a-z][A-Z])|(?:[0-9=+/]|[a-z][A-Z])[A-Za-z0-9+/=]{4})[A-Za-z0-9+/=]*", "$${1} ****")
+          # Authorization and Cookie headers printed as text
+          - |-
+            replace_all_patterns(attributes, "value", "(?i)(authorization[\"'\\\\]*\\s*[:=]\\s*[\\[\"'\\\\]*)(?:digest\\s[^\\r\\n]+|(?:(?:bearer|basic|negotiate|token|apikey)\\s+)?[^\\s\"'\\\\,;\\]]+)", "$${1}****")
+          - |-
+            replace_all_patterns(attributes, "value", "(?i)(cookies?[\"'\\\\]*\\s*[:=]\\s*[\\[\"'\\\\]*)(?:=\"[^\"\\r\\n]*\"|[^\"'\\\\\\r\\n\\]])+", "$${1}****")
+          # name="value", "name":"value" (also inside escaped JSON), name = 'value'
+          - |-
+            replace_all_patterns(attributes, "value", "(?is)((?:pass(?:word|wd|phrase)|pwd|(?:api|access|private|secret|service|app|auth|signing|encryption)[_.-]?key|sess(?:ion)?[_.-]?id|secret|token|jwt|credentials?|signature)\\\\*[\"']?\\s*(?:[:=]|%3D)\\s*\\[?)(?:(\")(?:[^\"\\\\]|\\\\.)*|(\\\\+\")(?:[^\"\\\\]|\\\\+[^\"\\\\])*|(')(?:[^'\\\\]|\\\\.|'')*)", "$${1}$${2}$${3}$${4}****")
+          # name=value, name: value. SQL placeholders (?, :name, $1) stay.
+          - |-
+            replace_all_patterns(attributes, "value", "(?i)((?:(?:pass(?:word|wd|phrase)|pwd|(?:api|access|private|secret|service|app|auth|signing|encryption)[_.-]?key|sess(?:ion)?[_.-]?id)\\\\*[\"']?\\s*(?:[:=]|%3D)|(?:secret|token|jwt|credentials?|signature)\\\\*[\"']?\\s*(?:=|%3D))\\s*\\[?)(?:[^\\s\"'\\\\&,;?:=>$$\\[{]|\\$$[^\\s\\d]|\\$$\\d+[^\\s\\d,;)]|\\{\\w|\\\\+[^\"'\\\\\\s])(?:[^\\s\"'\\\\&,;]|,[^\\s\"'\\\\]|\\\\+[^\"'\\\\\\s])*", "$${1}****")
+          # "token: x" only from 8 characters, so parser messages ("unexpected token: where") stay
+          - |-
+            replace_all_patterns(attributes, "value", "(?i)((?:secret|token|jwt|credentials?|signature)\\\\*[\"']?\\s*:\\s*\\[?)[^\\s\"'\\\\&,;?:=>$$\\[{][^\\s\"'\\\\&,;]{7,}", "$${1}****")
+          # Query parameters whose names are too common to mask outside a URL
+          - |-
+            replace_all_patterns(attributes, "value", "(?i)((?:[?&]|%3F|%26)(?:code|key|sig|session|sid|auth|otp)(?:=|%3D))[^&\\s\"'#\\\\]+", "$${1}****")
+          # Email address. The first domain label needs a letter or 3+ digits, so package@1.2.3.Final stays.
+          - |-
+            replace_all_patterns(attributes, "value", "[\\w.+%-]+(?:@|%40)(?:[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*|\\d{3,})(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}", "****")
+          # Korean mobile number. Not inside a longer id or a decimal (same guard in the two rules below).
+          - |-
+            replace_all_patterns(attributes, "value", "(^|[^\\w.-])(?:\\+82[-. ]?\\(?0?\\)?1|01)[016789][-. )]{0,2}\\d{3,4}[-. ]?\\d{4}\\b", "$${1}****")
+          # Korean resident registration number, with the hyphen (13 bare digits look like epoch millis)
+          - |-
+            replace_all_patterns(attributes, "value", "(^|[^\\w.-])\\d\\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])-[1-8]\\d{6}\\b", "$${1}****")
+          # Card number, with separators (16 bare digits look like any other id)
+          - |-
+            replace_all_patterns(attributes, "value", "(^|[^\\w.-])(?:(?:2[2-7]|[3-69]\\d)\\d\\d(?:(?:-\\d{4}){3}|(?: \\d{4}){3})|3[47]\\d\\d[- ]\\d{6}[- ]\\d{5})\\b", "$${1}****")
+      - &restore_ids
+        context: resource
+        statements:
+          - set(attributes["service.name"], Decode(attributes["everscope.name"], "base64")) where attributes["everscope.name"] != nil
+          - set(attributes["service.instance.id"], Decode(attributes["everscope.instance"], "base64")) where attributes["everscope.instance"] != nil
+          - set(attributes["service.version"], Decode(attributes["everscope.version"], "base64")) where attributes["everscope.version"] != nil
+          - delete_matching_keys(attributes, "^everscope\\.(name|instance|version)$$")
+      - &scope
+        context: scope
+        statements: *rules
+      # Name and status message go through the attribute rules as temporary attributes.
+      - context: span
+        statements:
+          - set(attributes["everscope.name"], name)
+          - set(attributes["everscope.status"], status.message)
+          # url.query has no leading "?", which the query parameter rule looks for.
+          - replace_pattern(attributes["url.query"], "^", "?") where attributes["url.query"] != nil
+          # SQL string literals, in any statement. The app groups by normalizeQuery(), which turns them into ? anyway.
+          # shortcut: \' is always an escape, so 'C:\' exposes the next literal; split by db.system if that matters.
+          - |-
+            replace_pattern(attributes["db.statement"], "'(?:[^'\\\\]|\\\\.|'')*'", "'****'") where attributes["db.statement"] != nil
+          - |-
+            replace_pattern(attributes["db.query.text"], "'(?:[^'\\\\]|\\\\.|'')*'", "'****'") where attributes["db.query.text"] != nil
+      - context: span
+        statements: *rules
+      - context: span
+        statements:
+          - set(name, attributes["everscope.name"])
+          - set(status.message, attributes["everscope.status"])
+          - replace_pattern(attributes["url.query"], "^\\?", "") where attributes["url.query"] != nil
+          - delete_key(attributes, "everscope.name")
+          - delete_key(attributes, "everscope.status")
+      - context: spanevent
+        statements: *rules
+    log_statements:
+      - *keep_ids
+      - *resource
+      - *restore_ids
+      - *scope
+      - context: log
+        statements:
+          # A map or array body becomes JSON text here, as the ClickHouse exporter would store it.
+          - set(attributes["everscope.body"], body)
+      - context: log
+        statements: *rules
+      - context: log
+        statements:
+          - set(body, attributes["everscope.body"])
+          - delete_key(attributes, "everscope.body")
+    metric_statements:
+      - *keep_ids
+      - *resource
+      - *restore_ids
+      - *scope
+      - context: datapoint
+        statements: *rules
+      # &rules only reaches a map called "attributes". The app never reads these, so they are dropped.
+      - context: exemplar
+        statements:
+          - delete_matching_keys(filtered_attributes, "")

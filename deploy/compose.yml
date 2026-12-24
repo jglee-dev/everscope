@@ -29,8 +29,8 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
-    command: ["--config=/etc/otelcol/config.yaml"]
-    volumes: ["./collector.yaml:/etc/otelcol/config.yaml:ro"]
+    command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/masking.yaml"]
+    volumes: ["./collector.yaml:/etc/otelcol/config.yaml:ro", "../otel/masking.yaml:/etc/otelcol/masking.yaml:ro"]
     environment:
       OTLP_TOKEN: ${OTLP_TOKEN:?set OTLP_TOKEN in deploy/.env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?}

@@ -47,6 +47,7 @@ http://localhost:3000 접속 → 브라우저 언어에 따라 `/ko` 또는 `/en
 
 ```bash
 pnpm test        # 단위 테스트
+pnpm test:masking # 마스킹 규칙 (실제 Collector 이미지로, Docker 필요)
 pnpm lint
 pnpm build
 
@@ -73,6 +74,10 @@ pnpm e2e                                # 기본 http://localhost:3000, 다른 �
 ## 운영 설치
 
 집 미니 PC 한 대(Ubuntu + Docker)에 ClickHouse·Collector·everscope를 띄우고 Cloudflare Tunnel로 내 도메인에 노출하는 방법은 [docs/self-hosting.md](docs/self-hosting.md)를 보세요 (`deploy/compose.yml`, 루트 `Dockerfile`).
+
+## 민감 정보 마스킹
+
+Collector가 저장하기 전에 토큰·비밀번호·쿠키·이메일·휴대전화 번호 등을 `****`로 바꿉니다(개발·운영 공통, 규칙은 `otel/masking.yaml`). 가리는 것과 **가리지 못하는 것**, 규칙 추가 방법은 [docs/masking.md](docs/masking.md)를 보세요.
 
 ## 내 서비스 연결하기
 
@@ -243,6 +248,7 @@ TRUST_PROXY=1              # 선택. 리버스 프록시 뒤일 때만. X-Forwar
 - `lib/slo.ts` — SLO 테이블(`everscope_slos`)·에러 버짓/소진율 계산. 가용성은 요청 단위(롤업 calls/errors), 지연은 분 단위(1분 p99 ≤ 기준이면 좋은 분: 롤업 t-digest로는 "기준 이하 요청 수"를 셀 수 없음. 나쁜 1분 하나로 호출되지 않도록 지연 목표는 99.5%까지)
 - `lib/active.ts`, `samples/otel-active-extension/` — 액티브 서비스 (스냅숏 조회·구간 / 진행 중 요청을 로그로 보내는 Java agent 확장)
 - `otel/collector.yaml`, `docker-compose.yml` — 로컬 수집 스택
+- `otel/masking.yaml`, `scripts/check-masking.ts` — 저장 전 마스킹 규칙 (개발·운영 공유 / 실제 Collector로 검사)
 - `Dockerfile`, `deploy/` — 운영 스택 (앱 이미지, compose, Collector 토큰 인증, 설정 백업). [운영 설치](#운영-설치)
 
 환경 변수 (기본값은 로컬 스택 기준): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (알림용은 [알림](#알림), 인증은 [인증](#인증) 참고)
