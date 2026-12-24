@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ServiceBaseline } from "./anomaly.ts";
-import { buildCard, DEFAULT_RULES, envOptions, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
+import { payload } from "./alert-formats.ts";
+import type { Disk, Ingest } from "./health.ts";
+import { buildCard, buildMessage, DEFAULT_RULES, envOptions, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
 
 const healthy = { service: "api", n: 100, e: 0, p95: 100 };
 const live = { service: "api", instance: "api-1", ago: 5, since: 900 };
@@ -223,4 +225,108 @@ test("envOptions: trims EVERSCOPE_URL and falls back when it is unusable", (t) =
     process.env.EVERSCOPE_URL = raw;
     assert.equal(envOptions().baseUrl, want, raw);
   }
+});
+
+// --- System-wide rules (telemetry arrival, disks) ---
+
+const ingest = (ago: number | undefined, o: Partial<Ingest> = {}): Ingest => ({ ago, minutes: ago !== undefined && ago < 300 ? 5 : 0, uptime: 86400, ever: true, signals: [], ...o });
+const sys = (system: { ingest?: Ingest; disks?: Disk[] }, latest: Latest[] = [], instances: Parameters<typeof evaluate>[1] = [], errors?: Parameters<typeof evaluate>[6], baselines?: ServiceBaseline[], pending?: Set<string>) =>
+  evaluate([], instances, latest, undefined, 0, undefined, errors, baselines, pending, system).map((a) => `${a.state} ${a.key}`);
+const stoppedNow: Latest = { ...firing("ingest_stopped||", "ingest_stopped"), service: "" };
+
+test("ingest_stopped: fires once after 5 minutes, not at startup, without data ever, or long after it was given up", () => {
+  assert.deepEqual(sys({ ingest: ingest(299) }), []);
+  assert.deepEqual(sys({ ingest: ingest(300) }), ["firing ingest_stopped||"]);
+  assert.deepEqual(sys({ ingest: ingest(300) }, [stoppedNow]), [], "already firing");
+  assert.deepEqual(sys({ ingest: ingest(400, { uptime: 200 }) }), [], "ClickHouse was off meanwhile");
+  assert.deepEqual(sys({ ingest: ingest(undefined, { ever: false }) }), [], "never any data");
+  assert.deepEqual(sys({ ingest: ingest(3601) }), [], "stopped long before");
+  assert.deepEqual(sys({}), [], "unreadable");
+});
+
+test("ingest_stopped: stays open through a long outage and stray batches, resolves on sustained data", () => {
+  assert.deepEqual(sys({ ingest: ingest(20 * 86400) }, [stoppedNow]), [], "past the lookback");
+  assert.deepEqual(sys({ ingest: ingest(undefined) }, [stoppedNow]), [], "raw data expired");
+  assert.deepEqual(sys({}, [stoppedNow]), [], "unreadable");
+  assert.deepEqual(sys({ ingest: ingest(5, { minutes: 1 }) }, [stoppedNow]), [], "one batch only");
+  assert.deepEqual(sys({ ingest: ingest(5, { minutes: 2 }) }, [stoppedNow]), ["resolved ingest_stopped||"]);
+});
+
+test("ingest_stopped: missing data neither raises nor resolves instance_down", () => {
+  const all = (ago: number) => [{ ...live, ago }, { ...live, instance: "api-2", ago: ago - 9 }];
+  assert.deepEqual(sys({ ingest: ingest(55) }, [], all(62)), [], "everything quiet together: wait");
+  assert.deepEqual(sys({ ingest: ingest(300) }, [], all(310)), ["firing ingest_stopped||"], "one alert, not one per instance");
+  assert.deepEqual(sys({ ingest: ingest(5) }, [stoppedNow], all(400)), ["resolved ingest_stopped||"], "still suppressed on the tick that resolves it");
+  assert.deepEqual(sys({ ingest: ingest(5) }, [], [{ ...live, ago: 62 }, { ...live, instance: "api-2" }]), ["firing instance_down|api|api-1"], "others report: a real one");
+  assert.deepEqual(sys({ ingest: ingest(58) }, [], [{ ...live, ago: 62 }]), ["firing instance_down|api|api-1"], "the only instance is not held back");
+  const redeployed = [{ ...live, ago: 90, since: 610 }, { ...live, instance: "api-0", ago: 600 }];
+  assert.ok(sys({ ingest: ingest(89) }, [], redeployed).includes("firing instance_down|api|api-1"), "an id retired earlier does not hold it back");
+  assert.deepEqual(sys({ ingest: ingest(62) }, [], [{ ...live, ago: 62 }, { ...live, instance: "api-2", ago: 122 }]), ["firing instance_down|api|api-2"], "a metric interval apart: the newer one waits");
+
+  const down = firing("instance_down|api|api-1", "instance_down", "api-1");
+  assert.deepEqual(sys({ ingest: ingest(1000) }, [stoppedNow, down]), [], "aged out for lack of data: stays open");
+  assert.deepEqual(sys({ ingest: ingest(1000, { uptime: 60 }) }, [down]), [], "also while ClickHouse has just started");
+  assert.deepEqual(sys({ ingest: ingest(5) }, [{ ...stoppedNow, state: "resolved" }, down]), ["resolved instance_down|api|api-1"], "data is back, the instance is not: closed as before");
+  assert.deepEqual(sys({ ingest: ingest(5, { minutes: 1 }) }, [stoppedNow, down], [live]), ["resolved instance_down|api|api-1"], "it reports again");
+});
+
+test("ingest_stopped: the draining 5-minute windows neither raise nor resolve service_critical and slo_burn", () => {
+  const slo = { id: "0123456789abcdef", name: "Checkout", service: "api", target: 99.9, burn1h: 20, burn5m: 15, calls5m: 500 };
+  const run = (ago: number, bad: boolean, latest: Latest[] = [], slos = [bad ? slo : { ...slo, burn5m: 0 }]) =>
+    evaluate([{ ...healthy, e: bad ? 9 : 0 }], [], latest, undefined, 0, slos, undefined, undefined, undefined, { ingest: ingest(ago) }).map((a) => `${a.state} ${a.rule}`);
+  const open = [firing("service_critical|api|", "service_critical"), firing("slo_burn|api|0123456789abcdef", "slo_burn")];
+  assert.deepEqual(run(60, true), ["firing service_critical", "firing slo_burn"]);
+  assert.deepEqual(run(61, true), []);
+  assert.deepEqual(run(60, false, open), ["resolved service_critical", "resolved slo_burn"]);
+  assert.deepEqual(run(61, false, open), []);
+  assert.deepEqual(run(61, false, open, []), ["resolved slo_burn"], "deleted SLO");
+});
+
+test("ingest_stopped: no traffic-drop anomalies from the gap, no anomaly or regressed error resolved by it", () => {
+  const m = { calls: 0, cpm: 0, errPct: 0, p95: 0 };
+  const b = (kind?: "drop" | "latency"): ServiceBaseline[] => [{ service: "api", current: m, baseline: m, weeks: [1], anomalies: kind ? [{ kind, cur: 0, base: 60 }] : [] }];
+  const pending = new Set(["api"]);
+  const back: Latest = { ...stoppedNow, state: "resolved", age: 899 };
+  assert.deepEqual(sys({ ingest: ingest(500) }, [stoppedNow], [], undefined, b("drop"), pending), []);
+  assert.deepEqual(sys({ ingest: ingest(5) }, [back], [], undefined, b("drop"), pending), [], "the window still contains the gap");
+  assert.deepEqual(sys({ ingest: ingest(5) }, [{ ...back, age: 900 }], [], undefined, b("drop"), pending), ["firing anomaly|api|"]);
+  assert.deepEqual(sys({ ingest: ingest(5) }, [back], [], undefined, b("latency"), pending), ["firing anomaly|api|"]);
+  const open = firing("anomaly|api|", "anomaly");
+  assert.deepEqual(sys({ ingest: ingest(500) }, [stoppedNow, open], [], undefined, b()), []);
+  assert.deepEqual(sys({ ingest: ingest(5) }, [open], [], undefined, b()), ["resolved anomaly|api|"]);
+
+  const g = { id: "b6809a66b16f2373", service: "api", status: "resolved" as const, resolvedAt: 1000, last: 0, type: "", ago: 0 };
+  const regressed = firing(`error_regressed|api|${g.id}`, "error_regressed");
+  assert.deepEqual(sys({ ingest: ingest(undefined) }, [stoppedNow, regressed], [], [g]), [], "its occurrence expired");
+  assert.deepEqual(sys({ ingest: ingest(500) }, [stoppedNow, regressed], [], []), [`resolved ${regressed.key}`], "reopened or ignored by a user");
+});
+
+test("disk_low: worst disk, absolute floor, hysteresis", () => {
+  const disk = (freePct: number, total = 100e9): Disk => ({ name: "default", free: (freePct / 100) * total, total });
+  const low: Latest = { ...firing("disk_low||", "disk_low"), service: "" };
+  assert.deepEqual(sys({ disks: [disk(10.1)] }), []);
+  assert.deepEqual(sys({ disks: [disk(50), disk(9.9)] }), ["firing disk_low||"]);
+  assert.deepEqual(sys({ disks: [disk(20, 20e9)] }), ["firing disk_low||"], "4 GB left");
+  const [two] = evaluate([], [], [], undefined, 0, undefined, undefined, undefined, undefined, { disks: [{ ...disk(11, 1000e9), name: "big" }, { ...disk(20, 20e9), name: "small" }] });
+  assert.equal(two.disk?.name, "small", "names the disk under the floor, not the one with the lowest share");
+  for (const pct of [9, 11, 11.9]) assert.deepEqual(sys({ disks: [disk(pct)] }, [low]), [], `${pct}%: stays open`);
+  assert.deepEqual(sys({ disks: [disk(12)] }, [low]), ["resolved disk_low||"]);
+  assert.deepEqual(sys({}, [low]), [], "unreadable");
+  assert.deepEqual(sys({ disks: [] }, [low]), [], "no disk listed");
+});
+
+test("system-wide messages: no service in the title, linked to the status page, in every format", () => {
+  const [a] = evaluate([], [], [], undefined, 0, undefined, undefined, undefined, undefined, { ingest: ingest(330) });
+  const m = buildMessage(a, { locale: "ko", baseUrl: "https://apm.example.com" });
+  assert.equal(m.title, "[발생] 데이터 수신 중단");
+  assert.equal(m.link.url, "https://apm.example.com/ko/settings/status");
+  assert.deepEqual(m.facts, [["마지막 데이터", "5분 30초 전"], ["기준", "모든 서비스에서 5분 이상 데이터가 들어오지 않음"]]);
+  const json = payload("webhook", m) as { service: string; instance: string; key: string };
+  assert.deepEqual([json.service, json.instance, json.key], ["", "", "ingest_stopped||"]);
+  for (const type of ["teams", "slack", "discord"] as const) assert.ok(JSON.stringify(payload(type, m)).includes("데이터 수신 중단"), type);
+
+  const [d] = evaluate([], [], [], undefined, 0, undefined, undefined, undefined, undefined, { disks: [{ name: "default", free: 4.2e9, total: 100e9 }] });
+  const low = buildMessage(d, { locale: "en", baseUrl: "http://x" });
+  assert.equal(low.title, "[FIRING] Low disk space");
+  assert.deepEqual(low.facts, [["Free disk space", "4.2 GB / 100 GB (4.2%)"], ["Condition", "Free space under 10% or 5 GB"]]);
 });

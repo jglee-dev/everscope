@@ -6,6 +6,7 @@ import * as common from "../i18n/common.ts";
 import * as errors from "../i18n/errors.ts";
 import * as logs from "../i18n/logs.ts";
 import * as slo from "../i18n/slo.ts";
+import * as status from "../i18n/status.ts";
 import * as time from "../i18n/time.ts";
 import * as users from "../i18n/users.ts";
 import * as xview from "../i18n/xview.ts";
@@ -32,6 +33,7 @@ const PAGES = [
   "/alerts/settings",
   "/alerts/channels",
   "/settings/users",
+  "/settings/status",
   "/account",
   "/services/kotlin-api",
 ];
@@ -55,8 +57,8 @@ const DETAILS = [
   ["/calls?kind=http", "calls"],
 ] as const;
 
-// What the app shows when a segment or query fails (error.tsx, client polling) or a from/to is rejected.
-const FAILED = LANGS.flatMap((l) => [common[l].error, xview[l].loadError, logs[l].liveError, time[l].ignored]);
+// What the app shows when a segment or query fails (error.tsx, client polling, the status page) or a from/to is rejected.
+const FAILED = LANGS.flatMap((l) => [common[l].error, xview[l].loadError, logs[l].liveError, time[l].ignored, status[l].unread, status[l].dbDown]);
 const LOADING = new RegExp(LANGS.map((l) => common[l].loading).join("|"));
 // Suspense fallbacks are animate-pulse blocks; the live-tail dot (rounded-full) pulses for good.
 const SKELETON = ".animate-pulse:not(.rounded-full)";
@@ -120,6 +122,17 @@ for (const lang of LANGS) {
     }
   });
 }
+
+test.describe("without a session", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test("/api/health is public and says only the documented enums", async ({ request }) => {
+    const res = await request.get("/api/health", { maxRedirects: 0 });
+    expect(res.status()).toBe(200); // the sample stack is sending
+    expect(res.headers()["cache-control"]).toBe("no-store");
+    expect(await res.json()).toEqual({ status: "ok", database: "ok", ingest: "ok" });
+    expect((await request.get("/api/xview", { maxRedirects: 0 })).status()).toBe(401);
+  });
+});
 
 // Admin-only controls (the server actions check again): rendered for admins, absent for viewers, who get the read-only note.
 const ADMIN_ONLY: { path: string; control: (page: Page, lang: Lang) => Locator; readOnly: boolean }[] = [

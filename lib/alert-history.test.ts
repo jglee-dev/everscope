@@ -15,5 +15,6 @@ test("history SQL binds the scope and rule; the firing list ignores the rule fil
   const e = episodesSql(p);
   assert.ok(!e.sql.includes("a'b"));
   assert.deepEqual(e.params, { service: "a'b", instances: ["i"], rule: "service_critical", seconds: 604800 });
+  assert.ok(e.sql.includes("service IN ('', {service:String})"), "system-wide alerts show in every scope");
   assert.deepEqual(firingSql(p).params, { service: "a'b", instances: ["i"] });
 });

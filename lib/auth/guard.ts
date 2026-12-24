@@ -30,10 +30,11 @@ export const withLocale = (next: string, locale: string) =>
 
 /**
  * Locale redirect (/services/x → /{locale}/services/x) plus the auth guard.
- * Public: /{locale}/login. Everything else in the matcher, /api/* included, needs a session.
+ * Public: /{locale}/login and exactly /api/health (also without AUTH_SECRET). Everything else in the matcher, /api/* included, needs a session.
  */
 export function decide(req: { pathname: string; search: string; acceptLanguage: string | null; authed: boolean; available: boolean }): Decision {
   const { pathname, search, authed, available } = req;
+  if (pathname === "/api/health") return { kind: "next" };
   const api = pathname === "/api" || pathname.startsWith("/api/");
   const locale = locales.find((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`));
 

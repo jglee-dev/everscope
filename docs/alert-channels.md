@@ -96,11 +96,11 @@ everscope는 알림을 항상 평가하고 상태가 바뀔 때마다 `everscope
 | `version` | 형식 버전. 현재 `1` |
 | `test` | 테스트 전송이면 `true`. 자동화에서는 무시하세요 |
 | `state` | `firing` 또는 `resolved`. 인스턴스 "추적 종료"도 `resolved` |
-| `rule` | `service_critical`, `instance_down`, `slo_burn`, `error_regressed`, `anomaly` |
-| `service`, `instance` | 텔레메트리에서 온 원본 값. 서비스 단위 규칙이면 `instance`는 빈 문자열 |
+| `rule` | `service_critical`, `instance_down`, `slo_burn`, `error_regressed`, `anomaly`, 시스템 전체 규칙 `ingest_stopped`, `disk_low` |
+| `service`, `instance` | 텔레메트리에서 온 원본 값. 서비스 단위 규칙이면 `instance`는 빈 문자열, 시스템 전체 규칙이면 둘 다 빈 문자열 |
 | `key` | 같은 알림의 발생과 해소를 잇는 값 |
 | `title`, `facts` | 사람이 읽는 제목과 항목(`ALERT_LOCALE` 언어). 문구는 바뀔 수 있으니 파싱하지 마세요 |
-| `url` | everscope 화면 주소 |
+| `url` | everscope 화면 주소. 시스템 전체 규칙은 상태 화면(`/ko/settings/status`) |
 | `time` | 상태 변화를 감지한 시각(UTC). 재시도로 늦게 도착해도 이 값은 그대로 |
 
 `title`, `service`, `instance`는 이스케이프하지 않은 외부 입력입니다. HTML이나 마크다운에 넣을 때는 수신 쪽에서 이스케이프하세요.

@@ -127,3 +127,13 @@ test("decide: locale redirect, public login, API 401, page redirect", () => {
   assert.deepEqual(d("/ko", { available: false }), { kind: "unavailable" });
   assert.deepEqual(d("/ko/login", { available: false }), { kind: "next" });
 });
+
+test("decide: /api/health is public, and only that exact path", () => {
+  const d = (pathname: string, available = true) => decide({ pathname, search: "", acceptLanguage: null, authed: false, available }).kind;
+  assert.equal(d("/api/health"), "next");
+  assert.equal(d("/api/health", false), "next", "without AUTH_SECRET too");
+  for (const p of ["/api/health/", "/api/health/x", "/api/healthz", "/api/Health", "/api/%68ealth", "/api/health%2f..%2flogs", "/api//health", "/api"]) {
+    assert.equal(d(p), "unauthorized", p);
+  }
+  for (const p of ["/health", "/ko/api/health", "//api/health"]) assert.equal(d(p), "redirect", p);
+});
