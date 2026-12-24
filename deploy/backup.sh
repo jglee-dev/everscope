@@ -1,5 +1,5 @@
 #!/bin/sh
-# Back up everscope's settings tables (users, alert rules/history, SLOs, error status) from the ClickHouse container.
+# Back up everscope's settings tables (users, alert rules/channels/history, SLOs, error status) from the ClickHouse container.
 # Spans, metrics and logs are not backed up: they expire after 72 h by design.
 #   deploy/backup.sh            -> deploy/backups/<UTC timestamp>/<table>.native, keeps the newest $KEEP (default 14)
 # Cron (daily 03:30): 30 3 * * * /path/to/everscope/deploy/backup.sh >> /path/to/everscope/deploy/backup.log 2>&1
@@ -9,13 +9,14 @@
 #   docker compose -f deploy/compose.yml exec -T clickhouse sh -c "$c -q 'TRUNCATE TABLE everscope_users'"
 #   docker compose -f deploy/compose.yml exec -T clickhouse sh -c "$c -q 'INSERT INTO everscope_users FORMAT Native'" \
 #     < deploy/backups/<timestamp>/everscope_users.native
+# Alert channel URLs are encrypted with AUTH_SECRET: restore with the same AUTH_SECRET or enter the URLs again in the UI.
 set -eu
 umask 077 # everscope_users holds password hashes
 
 dir=$(cd "$(dirname "$0")" && pwd)
 keep=${KEEP:-14}
 out="$dir/backups/$(date -u +%Y%m%dT%H%M%SZ)"
-tables="everscope_users everscope_alert_rules everscope_slos everscope_error_status everscope_alerts"
+tables="everscope_users everscope_alert_rules everscope_alert_channels everscope_slos everscope_error_status everscope_alerts"
 
 # The password stays inside the container (its own environment); nothing secret is passed on the command line here.
 ch() {

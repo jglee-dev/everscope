@@ -38,11 +38,11 @@ cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
 |---|---|
 | `CLICKHOUSE_PASSWORD` | ClickHouse `otel` 사용자 비밀번호. `openssl rand -hex 24` |
 | `OTLP_TOKEN` | 서비스가 데이터를 보낼 때 붙이는 토큰. `openssl rand -hex 32` |
-| `AUTH_SECRET` | 로그인 세션 서명 키(32자 이상). `openssl rand -base64 36` |
+| `AUTH_SECRET` | 로그인 세션 서명 키이자 알림 채널 URL 암호화 키(32자 이상, 바꾸지 말고 보관). `openssl rand -base64 36` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | 첫 관리자 계정(비밀번호 10자 이상). `$`가 들어가면 Compose가 값을 바꾸므로 작은따옴표로 감싸거나(`ADMIN_PASSWORD='...'`) `openssl rand -base64 18`로 만드세요. 첫 로그인 뒤에는 `ADMIN_PASSWORD`를 지워도 됩니다 |
 | `TUNNEL_TOKEN` | Cloudflare Tunnel 토큰 (4단계) |
-| `EVERSCOPE_URL` | `https://everscope.<도메인>`. Teams 알림 카드의 링크 주소 |
-| `TEAMS_WEBHOOK_URL`, `ALERT_LOCALE` | 선택. [Teams 알림](teams-webhook.md) |
+| `EVERSCOPE_URL` | `https://everscope.<도메인>`. 알림 메시지의 링크 주소 |
+| `TEAMS_WEBHOOK_URL`, `ALERT_LOCALE` | 선택. 환경 변수로 지정하는 [Teams 채널](teams-webhook.md)과 메시지 언어. 알림 평가는 항상 동작하며, 채널은 화면에서 추가할 수 있습니다([알림 채널](alert-channels.md)) |
 | `EVERSCOPE_PORT` | 확인용 로컬 포트(기본 3000, `127.0.0.1`에만 열림) |
 
 ClickHouse 사용자·DB 이름(`otel`), `CLICKHOUSE_URL`, `TRUST_PROXY=1`은 `deploy/compose.yml`에 고정돼 있습니다. `TRUST_PROXY=1`은 X-Forwarded-For의 마지막 값(Cloudflare가 붙인 실제 접속 IP)을 로그인 실패 제한에 쓰게 합니다. everscope는 cloudflared와 `127.0.0.1`로만 닿으므로 이 값을 위조할 수 없습니다.
@@ -161,7 +161,7 @@ docker compose -f deploy/compose.yml exec everscope node scripts/users.ts add ki
 
 ### 백업
 
-`deploy/backup.sh`는 설정 테이블(`everscope_users`, `everscope_alert_rules`, `everscope_slos`, `everscope_error_status`, `everscope_alerts`)을 `deploy/backups/<UTC 시각>/`에 저장하고 최근 14개(`KEEP=`로 변경)만 남깁니다. 스팬·지표·로그는 72시간 보관이 설계이므로 백업하지 않습니다. 사용자 테이블에 비밀번호 해시가 있으니 백업 폴더는 외부에 공유하지 마세요.
+`deploy/backup.sh`는 설정 테이블(`everscope_users`, `everscope_alert_rules`, `everscope_alert_channels`, `everscope_slos`, `everscope_error_status`, `everscope_alerts`)을 `deploy/backups/<UTC 시각>/`에 저장하고 최근 14개(`KEEP=`로 변경)만 남깁니다. 스팬·지표·로그는 72시간 보관이 설계이므로 백업하지 않습니다. 사용자 테이블에 비밀번호 해시가 있으니 백업 폴더는 외부에 공유하지 마세요.
 
 ```bash
 crontab -e
@@ -169,6 +169,8 @@ crontab -e
 ```
 
 복원 방법은 `deploy/backup.sh` 맨 위 주석에 있습니다(마이그레이션으로 테이블을 만든 뒤 테이블별 `TRUNCATE` + `INSERT ... FORMAT Native`).
+
+알림 채널의 웹훅 URL은 `AUTH_SECRET`으로 암호화돼 있어 **복원하려면 백업할 때와 같은 `AUTH_SECRET`이 필요합니다**. `deploy/.env`도 안전한 곳에 따로 보관하세요. 값이 다르면 채널은 남지만 URL을 화면에서 다시 입력해야 합니다.
 
 ### 디스크 사용량
 

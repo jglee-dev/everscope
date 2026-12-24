@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ServiceBaseline } from "./anomaly.ts";
-import { buildCard, DEFAULT_RULES, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
+import { buildCard, DEFAULT_RULES, envOptions, evaluate, formatDuration, ruleState, webhookUrl, type Latest } from "./alerts.ts";
 
 const healthy = { service: "api", n: 100, e: 0, p95: 100 };
 const live = { service: "api", instance: "api-1", ago: 5, since: 900 };
@@ -204,4 +204,23 @@ test("webhookUrl allows https, and http only to localhost", () => {
   assert.equal(webhookUrl("http://example.com/hook"), undefined);
   assert.equal(webhookUrl("not a url"), undefined);
   assert.equal(webhookUrl(undefined), undefined);
+});
+
+test("envOptions: trims EVERSCOPE_URL and falls back when it is unusable", (t) => {
+  t.mock.method(console, "error", () => {});
+  const before = process.env.EVERSCOPE_URL;
+  t.after(() => {
+    if (before === undefined) delete process.env.EVERSCOPE_URL;
+    else process.env.EVERSCOPE_URL = before;
+  });
+  for (const [raw, want] of [
+    ["apm.example.com", "http://localhost:3000"],
+    ["ftp://x", "http://localhost:3000"],
+    [" ", "http://localhost:3000"],
+    ["https://apm.example.com", "https://apm.example.com"],
+    [" https://apm.example.com ", "https://apm.example.com"],
+  ]) {
+    process.env.EVERSCOPE_URL = raw;
+    assert.equal(envOptions().baseUrl, want, raw);
+  }
 });

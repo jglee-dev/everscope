@@ -20,6 +20,7 @@ import * as calls from "./calls";
 import * as traces from "./traces";
 import * as endpoints from "./endpoints";
 import * as alertsPage from "./alerts-page";
+import * as channels from "./channels";
 import * as users from "./users";
 import * as slo from "./slo";
 import * as time from "./time";
@@ -52,6 +53,7 @@ export async function getDictionary() {
     traces: traces[l],
     endpoints: endpoints[l],
     alertsPage: alertsPage[l],
+    channels: channels[l],
     users: users[l],
     slo: slo[l],
     time: time[l],

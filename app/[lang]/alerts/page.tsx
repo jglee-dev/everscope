@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
   const base = `/${locale}/alerts`;
   return (
     // PC screens (the `fit` variant, >= 1280x760) get a one-screen layout with no page scroll; panels scroll inside:
-    //   title, rule filter, range, settings link / scope
+    //   title, rule filter, range, settings and channels links / scope
     //   firing now        | episodes table
     //   per-rule summary  |
     // Smaller screens stack the same sections in DOM order and scroll as a normal page.
@@ -59,6 +59,9 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
                   <Link href={`${base}/settings${alertSearch(p)}`} className={`text-sm ${link}`}>
                     {t.settings}
                   </Link>
+                  <Link href={`${base}/channels${alertSearch(p)}`} className={`text-sm ${link}`}>
+                    {dict.channels.title}
+                  </Link>
                   <nav aria-label={t.range} className="flex rounded-md border border-black/10 text-sm dark:border-white/10">
                     {(Object.keys(ALERT_RANGES) as AlertRange[]).map((r) => (
                       <Link key={r} href={`${base}${alertSearch(p, { range: r })}`} aria-current={r === p.range ? "page" : undefined} className={tab(r === p.range)}>
@@ -86,7 +89,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
                   <span>{t.allServices}</span>
                 )}
               </p>
-              <OffNote text={t.offNote} />
+              <OffNote locale={locale} t={dict.channels} search={alertSearch(p)} />
               <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
                 <Body p={p} locale={locale} t={t} />
               </Suspense>
@@ -113,7 +116,7 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
     return (
       <div className="space-y-2 rounded-lg border border-black/10 p-8 text-center dark:border-white/10">
         <p className="font-medium">{t.noEpisodes}</p>
-        {process.env.TEAMS_WEBHOOK_URL && <p className="text-sm opacity-60">{t.emptyNote}</p>}
+        <p className="text-sm opacity-60">{t.emptyNote}</p>
         <p className="text-sm opacity-60">{t.retention}</p>
       </div>
     );

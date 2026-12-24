@@ -1,4 +1,4 @@
-// Strings for Teams alert cards. Imported directly (alerts run outside any request). Keep en and ko in the same shape.
+// Strings for alert messages (every channel). Imported directly (alerts run outside any request). Keep en and ko in the same shape.
 export const en = {
   firing: "FIRING",
   resolved: "RESOLVED",

@@ -1,4 +1,4 @@
-// Strings for the alert history and alert settings pages (Teams card strings are in ./alerts). Keep en and ko in the same shape.
+// Strings for the alert history and alert settings pages (message strings are in ./alerts, channel strings in ./channels). Keep en and ko in the same shape.
 import * as card from "./alerts";
 
 export const en = {
@@ -31,8 +31,7 @@ export const en = {
   closed: card.en.closed,
   capped: "Showing the newest {n}. Narrow the range, rule or scope to see older ones.",
   noEpisodes: "No alerts in this range.",
-  offNote: "Alerts are evaluated only when the server has TEAMS_WEBHOOK_URL set; it is not set on this server, so nothing new is recorded.",
-  emptyNote: "Alerts are evaluated only when TEAMS_WEBHOOK_URL is set on the server. The setup is described in docs/teams-webhook.md in the repository.",
+  emptyNote: "Alerts are evaluated all the time; every state change is recorded here, whether or not a channel is set up.",
   retention: "History is kept for 30 days.",
   // Settings page
   back: "Back to alerts",
@@ -95,8 +94,7 @@ export const ko: typeof en = {
   closed: card.ko.closed,
   capped: "최근 {n}건만 표시합니다. 기간·규칙·범위를 좁혀 이전 항목을 보세요.",
   noEpisodes: "이 기간에 알림이 없습니다.",
-  offNote: "알림은 서버에 TEAMS_WEBHOOK_URL이 설정된 경우에만 평가됩니다. 이 서버에는 설정되어 있지 않아 새 알림이 기록되지 않습니다.",
-  emptyNote: "알림은 서버에 TEAMS_WEBHOOK_URL이 설정된 경우에만 평가됩니다. 설정 방법은 저장소의 docs/teams-webhook.md를 참고하세요.",
+  emptyNote: "알림은 항상 평가되며, 채널 설정과 관계없이 상태가 바뀔 때마다 여기에 기록됩니다.",
   retention: "이력은 30일간 보관됩니다.",
   back: "알림으로",
   settingsNote: "빈 칸은 기본값(흐리게 표시)을 사용합니다. SLO 소진 알림은 음소거와 최소 트랜잭션(1시간 기준)을 따릅니다. 음소거되었거나 꺼진 규칙은 새 알림을 보내지 않으며, 이미 발생 중인 알림은 그대로 유지되다가 규칙이 다시 켜지면 정상적으로 해소됩니다.",
