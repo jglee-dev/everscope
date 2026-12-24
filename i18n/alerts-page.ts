@@ -21,6 +21,8 @@ export const en = {
   errorTraces: "Error traces",
   sloLink: "SLO",
   errorLink: "Error",
+  statusLink: "System status",
+  systemWide: "System-wide",
   muted: "muted",
   disabled: "rule off",
   summaryTitle: "By rule ({range})",
@@ -35,7 +37,7 @@ export const en = {
   retention: "History is kept for 30 days.",
   // Settings page
   back: "Back to alerts",
-  settingsNote: "Empty fields use the default (shown greyed). SLO burn alerts follow the mute and min. transactions (per hour). Muted or switched-off rules send no new alerts; an alert already open stays open and resolves normally once the rule is active again.",
+  settingsNote: "Empty fields use the default (shown greyed). SLO burn alerts follow the mute and min. transactions (per hour). Muted or switched-off rules send no new alerts; an alert already open stays open and resolves normally once the rule is active again. Telemetry stopped and low disk space are system-wide: always on, not set per service.",
   servicesNote: "Services seen in the last 24 hours, plus any with saved settings.",
   noServices: "No services in the last 24 hours.",
   set: {
@@ -84,6 +86,8 @@ export const ko: typeof en = {
   errorTraces: "에러 트레이스",
   sloLink: "SLO",
   errorLink: "에러",
+  statusLink: "시스템 상태",
+  systemWide: "시스템 전체",
   muted: "음소거",
   disabled: "규칙 꺼짐",
   summaryTitle: "규칙별 요약 ({range})",
@@ -97,7 +101,7 @@ export const ko: typeof en = {
   emptyNote: "알림은 항상 평가되며, 채널 설정과 관계없이 상태가 바뀔 때마다 여기에 기록됩니다.",
   retention: "이력은 30일간 보관됩니다.",
   back: "알림으로",
-  settingsNote: "빈 칸은 기본값(흐리게 표시)을 사용합니다. SLO 소진 알림은 음소거와 최소 트랜잭션(1시간 기준)을 따릅니다. 음소거되었거나 꺼진 규칙은 새 알림을 보내지 않으며, 이미 발생 중인 알림은 그대로 유지되다가 규칙이 다시 켜지면 정상적으로 해소됩니다.",
+  settingsNote: "빈 칸은 기본값(흐리게 표시)을 사용합니다. SLO 소진 알림은 음소거와 최소 트랜잭션(1시간 기준)을 따릅니다. 음소거되었거나 꺼진 규칙은 새 알림을 보내지 않으며, 이미 발생 중인 알림은 그대로 유지되다가 규칙이 다시 켜지면 정상적으로 해소됩니다. 데이터 수신 중단과 디스크 부족은 시스템 전체 규칙이라 항상 켜져 있고 서비스별 설정이 없습니다.",
   servicesNote: "최근 24시간 안에 보인 서비스와 설정이 저장된 서비스입니다.",
   noServices: "최근 24시간 안에 보인 서비스가 없습니다.",
   set: {

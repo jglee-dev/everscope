@@ -3,12 +3,13 @@
 // move evaluation to a single scheduler (cron job or leader election) when scaling out.
 import { exec, query } from "@/lib/clickhouse";
 import { INSTANCE_COL } from "@/lib/scope";
-import { buildMessage, envOptions, evaluate, type CardOptions, type InstanceRow, type Latest, type Message, type ServiceRow } from "@/lib/alerts";
+import { ANOMALY_WINDOW, buildMessage, envOptions, evaluate, type CardOptions, type InstanceRow, type Latest, type Message, type ServiceRow } from "@/lib/alerts";
 import { ensureAlertTables, loadRuleRows, toSettings } from "@/lib/alert-rules";
 import { envChannel, ensureChannelTables, loadChannels, recordDelivery, usable, type Channel } from "@/lib/alert-channels";
 import { createDelivery } from "@/lib/alert-delivery";
 import { ensureSloTable, loadSlos, SLO_LIMIT, sloBurns, statsSql, type SloStats } from "@/lib/slo";
 import { ensureErrorStatusTable, loadResolvedGroups } from "@/lib/error-status";
+import { freePct, loadDisks, loadIngest, recordRun } from "@/lib/health";
 import { anomalySql, detect, type AnomalyRow } from "@/lib/anomaly";
 
 // Same window as the dashboard: last 5 minutes, ending 10 s ago so late spans don't skew it.
@@ -73,8 +74,6 @@ async function resolvedGroups() {
   }
 }
 
-const ANOMALY_WINDOW = 900; // the card says "last 15 minutes"
-
 /** Every service's last 15 minutes vs the same time 1-3 weeks ago; undefined if unreadable, so the other rules still run. */
 async function baselineRows() {
   try {
@@ -85,6 +84,13 @@ async function baselineRows() {
     return undefined;
   }
 }
+
+/** One of the system inputs (telemetry arrival, disks); undefined if unreadable, so the other rules still run. */
+const systemInput = <T>(what: string, p: Promise<T>) =>
+  p.catch((err) => {
+    console.error(`[alerts] ${what} not read: ${message(err)}`);
+    return undefined;
+  });
 
 // The last channel list read: a failed read must neither stop evaluation nor drop pending retries.
 let channels: Channel[] = envChannel();
@@ -103,9 +109,10 @@ const deliver = createDelivery();
 // shortcut: kept in memory, so a restart delays a new anomaly alert by one tick; open alerts are unaffected (they live in everscope_alerts).
 let pending = new Set<string>();
 
-async function tick(opts: CardOptions) {
+/** One evaluation; false when a detected alert could not be recorded (ClickHouse reads but does not write, e.g. a full disk). */
+async function tick(opts: CardOptions): Promise<boolean> {
   await ensureAlertTables();
-  const [services, instances, latest, rules, slos, errors, baselines] = await Promise.all([
+  const [services, instances, latest, rules, slos, errors, baselines, ingest, disks] = await Promise.all([
     query<ServiceRow>(SERVICES),
     query<InstanceRow>(INSTANCES),
     query<Latest>(LATEST),
@@ -113,17 +120,21 @@ async function tick(opts: CardOptions) {
     sloRows(),
     resolvedGroups(),
     baselineRows(),
+    systemInput("telemetry arrival", loadIngest()),
+    systemInput("disks", loadDisks()),
     readChannels(), // every tick too, so a disabled or deleted channel drops its pending retries
   ]);
-  const alerts = evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors, baselines, pending);
+  const alerts = evaluate(services, instances, latest, toSettings(rules), Date.now() / 1000, slos, errors, baselines, pending, { ingest, disks });
   pending = new Set(baselines?.filter((b) => b.anomalies.length).map((b) => b.service));
   const messages: Message[] = [];
+  let recorded = true;
   for (const a of alerts) {
     const summary =
       a.rule === "service_critical" ? `n=${a.n ?? 0} err=${(a.errorPct ?? 0).toFixed(1)}% p95=${Math.round(a.p95 ?? 0)}ms`
       : a.rule === "slo_burn" ? (a.slo ? `slo=${a.slo.name} 1h=${a.slo.burn1h.toFixed(1)}x 5m=${a.slo.burn5m.toFixed(1)}x` : "slo deleted")
       : a.rule === "error_regressed" ? `type=${a.errorType ?? "-"} last=${a.ago ?? "-"}s`
       : a.rule === "anomaly" ? a.anomalies?.map((x) => `${x.kind}=${+x.cur.toFixed(1)}/${+x.base.toFixed(1)}`).join(" ") || "none"
+      : a.rule === "disk_low" ? (a.disk ? `disk=${a.disk.name} free=${(a.disk.free / 1e9).toFixed(1)}GB/${freePct(a.disk).toFixed(1)}%` : "-")
       : `ago=${a.ago ?? "-"}s`;
     try {
       const m = buildMessage(a, opts); // before the insert: a recorded alert is never detected again, so it must be sendable
@@ -132,6 +143,7 @@ async function tick(opts: CardOptions) {
       messages.push(m);
       console.log(`[alerts] ${a.state} ${a.key}`);
     } catch (err) {
+      recorded = false;
       console.error(`[alerts] ${a.state} ${a.key} not recorded: ${message(err)}`);
     }
   }
@@ -140,6 +152,7 @@ async function tick(opts: CardOptions) {
     if (r.error || r.lost) console.error(`[alerts] channel ${r.id}: ${r.error || "delivered"}${r.lost ? `; gave up on ${r.lost} alert(s)` : ""}`);
     await recordDelivery(r.id, r.error).catch((err) => console.error(`[alerts] channel ${r.id}: result not stored: ${message(err)}`));
   }
+  return recorded;
 }
 
 export function startAlerts() {
@@ -155,12 +168,15 @@ export function startAlerts() {
   const run = async () => {
     if (running) return; // previous tick still in flight
     running = true;
+    const at = Date.now();
+    let ok = false;
     try {
-      await tick(opts);
+      ok = await tick(opts);
     } catch (err) {
       console.error(`[alerts] evaluation failed: ${message(err)}`);
     } finally {
       running = false;
+      recordRun({ at, ms: Date.now() - at, ok, everySec: sec });
     }
   };
   setInterval(run, sec * 1000).unref();

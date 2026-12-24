@@ -6,9 +6,11 @@ import * as dict from "../i18n/alerts.ts";
 import type { sloBurns } from "./slo.ts";
 import { errorState } from "./errors.ts";
 import type { ResolvedGroup } from "./error-status.ts";
+import { DISK_LOW, DISK_OK, diskBelow, formatBytes, freePct, INGEST_STALE_SEC, type Disk, type Ingest } from "./health.ts";
 import { describe, ruleText, weeksNote, type Anomaly, type ServiceBaseline } from "./anomaly.ts";
 
-export type Rule = "service_critical" | "instance_down" | "slo_burn" | "error_regressed" | "anomaly";
+/** ingest_stopped and disk_low are about everscope itself: `service` is empty and per-service settings do not apply. */
+export type Rule = "service_critical" | "instance_down" | "slo_burn" | "error_regressed" | "anomaly" | "ingest_stopped" | "disk_low";
 export type ServiceRow = { service: string; n: number; e: number; p95: number };
 /** `ago` = seconds since its last data, `since` = seconds since its first data in the 15-minute window. */
 export type InstanceRow = { service: string; instance: string; ago: number; since: number };
@@ -31,7 +33,7 @@ export type Alert = {
   n?: number;
   errorPct?: number;
   p95?: number;
-  /** instance_down: seconds since its last data; error_regressed: seconds since the latest occurrence. */
+  /** instance_down, ingest_stopped: seconds since the last data; error_regressed: seconds since the latest occurrence. */
   ago?: number;
   /** RESOLVED only: seconds since it fired. */
   lasted?: number;
@@ -44,6 +46,8 @@ export type Alert = {
   /** anomaly: what deviates from the usual now (empty when resolving), and the weeks back the baseline came from. */
   anomalies?: Anomaly[];
   weeks?: number[];
+  /** disk_low: a disk below the limit, else the one with the lowest free share. */
+  disk?: Disk;
 };
 
 /** Below this many transactions in 5 minutes the error rate / p95 is too noisy to page anyone (or to call it recovered). */
@@ -54,6 +58,14 @@ export const FAST_BURN = 14.4;
 export const fastBurn = (burn1h: number, burn5m: number) => burn1h >= FAST_BURN && burn5m >= FAST_BURN;
 /** A new instance that started up to this long before the old one went quiet still counts as its replacement (rolling deploys). */
 const REPLACE_SLACK_SEC = 120;
+/** ingest_stopped fires only if data was arriving this recently (not for telemetry given up long ago); an open one stays open however long it lasts. */
+const INGEST_LOOKBACK_SEC = 3600;
+/** Everything went quiet together: the last arrival from anyone is at most this much later than the instance's own last data (sender batching). */
+const TOGETHER_SEC = 30;
+/** ...and another instance's last data is this close to its own (metrics are exported every 60 s); one retired earlier by a deploy says nothing. */
+const TOGETHER_SPREAD_SEC = 60;
+/** The anomaly rule compares this many seconds ("last 15 minutes" on the card); a window that still contains an ingest gap reads as a traffic drop. */
+export const ANOMALY_WINDOW = 900;
 
 /** Per-service rule settings (alerts settings page); services without a row use DEFAULT_RULES. `mutedUntil` = unix seconds, 0 = not muted. */
 export type RuleSettings = {
@@ -66,8 +78,8 @@ export const DEFAULT_RULES: RuleSettings = {
 /** Whether a rule sends alerts for a service now (`now` = unix seconds). */
 export function ruleState(c: RuleSettings, rule: Rule, now: number): "muted" | "off" | "active" {
   if (c.mutedUntil > now) return "muted";
-  // slo_burn has no switch of its own: it follows the service mute only.
-  const on = { service_critical: c.serviceCritical, instance_down: c.instanceDown, error_regressed: c.errorRegressed, anomaly: c.anomaly, slo_burn: true }[rule];
+  // slo_burn has no switch of its own: it follows the service mute only. The system-wide rules have no settings row at all.
+  const on = { service_critical: c.serviceCritical, instance_down: c.instanceDown, error_regressed: c.errorRegressed, anomaly: c.anomaly, slo_burn: true, ingest_stopped: true, disk_low: true }[rule];
   return on ? "active" : "off";
 }
 
@@ -90,6 +102,7 @@ export const keyIdOf = (key: string) => key.split("|").at(-1) ?? "";
  * `errors` = every resolved error group with its latest occurrence; undefined when unreadable (open error_regressed alerts are then left alone).
  * `baselines` = every service's last 15 minutes vs usual (lib/anomaly.ts); undefined when unreadable (open anomaly alerts are then left alone).
  * `pending` = services that had anomalies in the previous evaluation: an anomaly alert fires only on the second one in a row.
+ * `system` = telemetry arrival and disks (lib/health.ts); each undefined when unreadable (its open alert is then left alone).
  */
 export function evaluate(
   services: ServiceRow[],
@@ -101,31 +114,52 @@ export function evaluate(
   errors?: ResolvedGroup[],
   baselines?: ServiceBaseline[],
   pending = new Set<string>(),
+  system: { ingest?: Ingest; disks?: Disk[] } = {},
 ): Alert[] {
   const cfg = (service: string) => settings.get(service) ?? DEFAULT_RULES;
   const active = (rule: Rule, service: string) => ruleState(cfg(service), rule, now) === "active";
   const failing = new Map<string, Alert>();
   const current = new Map<string, Partial<Alert>>();
+
+  const { ingest } = system;
+  const byFree = system.disks?.toSorted((a, b) => freePct(a) - freePct(b));
+  const disk = byFree?.find((d) => diskBelow(d, DISK_LOW)) ?? byFree?.[0]; // one under the absolute floor need not have the lowest share
+  const ingestAlert: Alert = { key: keyOf("ingest_stopped", ""), rule: "ingest_stopped", state: "firing", service: "", instance: "", ago: ingest?.ago };
+  const diskAlert: Alert = { key: keyOf("disk_low", ""), rule: "disk_low", state: "firing", service: "", instance: "", disk };
+  current.set(ingestAlert.key, ingestAlert).set(diskAlert.key, diskAlert);
+  const ago = ingest?.ago ?? 0; // never any data: nothing stopped
+  // While ClickHouse was off nothing could arrive: it must have been up for the 5 minutes too.
+  if (ingest && ago >= INGEST_STALE_SEC && ago <= INGEST_LOOKBACK_SEC && ingest.uptime >= INGEST_STALE_SEC) failing.set(ingestAlert.key, ingestAlert);
+  if (disk && diskBelow(disk, DISK_LOW)) failing.set(diskAlert.key, diskAlert);
+  // No telemetry: missing data then says nothing about a service, so it neither raises nor resolves the other alerts.
+  const lastIngest = latest.find((l) => l.key === ingestAlert.key);
+  const quiet = ago >= INGEST_STALE_SEC || lastIngest?.state === "firing";
+  // The 5-minute windows are only draining then: what is left of them is an ever smaller, random sample.
+  const draining = quiet || ago > INSTANCE_STALE_SEC;
+  const gap = draining || (!!lastIngest && lastIngest.age < ANOMALY_WINDOW);
+
   for (const s of services) {
     const c = cfg(s.service);
     const errorPct = s.n ? (s.e * 100) / s.n : 0;
     const limits = { errorPct: c.errorPct, p95: c.p95 };
     const a: Alert = { key: keyOf("service_critical", s.service), rule: "service_critical", state: "firing", service: s.service, instance: "", n: s.n, errorPct, p95: s.p95, limits };
     current.set(a.key, a);
-    if (s.n >= c.minSample && (errorPct >= c.errorPct || s.p95 >= c.p95)) failing.set(a.key, a);
+    if (!draining && s.n >= c.minSample && (errorPct >= c.errorPct || s.p95 >= c.p95)) failing.set(a.key, a);
   }
   for (const i of instances) {
     const a: Alert = { key: keyOf("instance_down", i.service, i.instance), rule: "instance_down", state: "firing", service: i.service, instance: i.instance, ago: i.ago };
     current.set(a.key, a);
     // Restarts and deploys come back under a new instance id: a live sibling that started around when this one went quiet.
     const replaced = instances.some((j) => j.service === i.service && j.instance !== i.instance && j.ago <= INSTANCE_STALE_SEC && j.since <= i.ago + REPLACE_SLACK_SEC);
-    if (i.ago > INSTANCE_STALE_SEC && !replaced) failing.set(a.key, a);
+    // Several instances and nothing from anyone since: likely the pipeline, so wait for data or for ingest_stopped.
+    const together = ago > i.ago - TOGETHER_SEC && instances.some((j) => j !== i && Math.abs(j.ago - i.ago) <= TOGETHER_SPREAD_SEC);
+    if (i.ago > INSTANCE_STALE_SEC && !replaced && !quiet && !together) failing.set(a.key, a);
   }
   for (const s of slos ?? []) {
     const slo = { id: s.id, name: s.name, target: s.target, burn1h: s.burn1h, burn5m: s.burn5m };
     const a: Alert = { key: keyOf("slo_burn", s.service, s.id), rule: "slo_burn", state: "firing", service: s.service, instance: "", n: s.calls5m, slo };
     current.set(a.key, a);
-    if (s.calls5m >= cfg(s.service).minSample && fastBurn(s.burn1h, s.burn5m)) failing.set(a.key, a);
+    if (!draining && s.calls5m >= cfg(s.service).minSample && fastBurn(s.burn1h, s.burn5m)) failing.set(a.key, a);
   }
 
   // Groups no longer resolved (reopened, ignored) have no row here, so an open alert for them resolves.
@@ -138,7 +172,7 @@ export function evaluate(
   for (const b of baselines ?? []) {
     const a: Alert = { key: keyOf("anomaly", b.service), rule: "anomaly", state: "firing", service: b.service, instance: "", anomalies: b.anomalies, weeks: b.weeks };
     current.set(a.key, a);
-    if (b.anomalies.length) failing.set(a.key, a);
+    if (b.anomalies.length && !(gap && b.anomalies.every((x) => x.kind === "drop"))) failing.set(a.key, a);
   }
 
   // A muted or disabled rule sends nothing either way: no new FIRING, and an open alert is neither resolved
@@ -150,11 +184,16 @@ export function evaluate(
     if (failing.has(l.key) || !active(l.rule, l.service)) continue;
     const cur = current.get(l.key);
     // Too little or no traffic is not a recovery (an outage often cuts traffic): keep it open.
-    if (l.rule === "service_critical" && (cur?.n ?? 0) < cfg(l.service).minSample) continue;
+    if (l.rule === "service_critical" && (draining || (cur?.n ?? 0) < cfg(l.service).minSample)) continue;
     // SLOs unreadable this tick: unknown, keep open. A deleted SLO (no current row) resolves; a quiet one stays open.
-    if (l.rule === "slo_burn" && (!slos || (cur && (cur.n ?? 0) < cfg(l.service).minSample))) continue;
-    if (l.rule === "error_regressed" && !errors) continue;
-    if (l.rule === "anomaly" && !baselines) continue;
+    if (l.rule === "slo_burn" && (!slos || (cur && (draining || (cur.n ?? 0) < cfg(l.service).minSample)))) continue;
+    // Quiet past the raw retention: the occurrence expired, nobody resolved it.
+    if (l.rule === "error_regressed" && (!errors || (quiet && errors.some((g) => keyOf(l.rule, g.service, g.id) === l.key && !g.last)))) continue;
+    if (l.rule === "anomaly" && (!baselines || gap)) continue;
+    if (l.rule === "instance_down" && quiet && (cur?.ago ?? Infinity) > INSTANCE_STALE_SEC) continue;
+    // Data in two different minutes, so one stray batch does not close it (and a collector in a crash loop does not flap).
+    if (l.rule === "ingest_stopped" && (ingest?.minutes ?? 0) < 2) continue;
+    if (l.rule === "disk_low" && (!disk || system.disks!.some((d) => diskBelow(d, DISK_OK)))) continue;
     const { key, rule, service, instance } = l;
     // A reopened or ignored group has no current row: keep the type from the FIRING summary so the card says which error.
     const errorType = rule === "error_regressed" && !cur ? /^type=(.+) last=/.exec(l.fired ?? "")?.[1] : undefined;
@@ -188,7 +227,7 @@ export function buildMessage(a: Alert, { locale, baseUrl, test = false }: CardOp
   // An instance that resolved without reporting again (aged out or replaced) is not a recovery.
   const closed = !firing && a.rule === "instance_down" && (a.ago === undefined || a.ago > INSTANCE_STALE_SEC);
   const label = firing ? t.firing : closed ? t.closed : t.resolved;
-  const title = `${test ? `[${t.test}] ` : ""}[${label}] ${t.rules[a.rule]}: ${a.service}${a.instance ? ` / ${a.instance}` : ""}${a.slo ? ` / ${a.slo.name}` : ""}${a.errorType ? ` / ${a.errorType}` : ""}`;
+  const title = `${test ? `[${t.test}] ` : ""}[${label}] ${t.rules[a.rule]}${a.service && `: ${a.service}`}${a.instance ? ` / ${a.instance}` : ""}${a.slo ? ` / ${a.slo.name}` : ""}${a.errorType ? ` / ${a.errorType}` : ""}`;
   // Service and instance names come from telemetry, so they appear only in the title, a TextRun (plain text, no markdown).
   const facts: [string, string][] = [];
   if (a.rule === "service_critical") {
@@ -210,13 +249,20 @@ export function buildMessage(a: Alert, { locale, baseUrl, test = false }: CardOp
   } else if (a.rule === "error_regressed") {
     if (a.ago !== undefined) facts.push([t.lastOccurrence, t.ago.replace("{d}", dur(a.ago))]);
     facts.push([t.condition, t.regressedRule]);
+  } else if (a.rule === "ingest_stopped") {
+    if (a.ago !== undefined) facts.push([t.lastData, t.ago.replace("{d}", dur(a.ago))]);
+    facts.push([t.condition, t.ingestRule.replace("{m}", String(INGEST_STALE_SEC / 60))]);
+  } else if (a.rule === "disk_low") {
+    if (a.disk) facts.push([t.diskFree, `${formatBytes(a.disk.free, locale)} / ${formatBytes(a.disk.total, locale)} (${num.format(freePct(a.disk))}%)`]);
+    facts.push([t.condition, t.diskRule.replace("{p}", String(DISK_LOW.pct)).replace("{b}", formatBytes(DISK_LOW.bytes, locale))]);
   } else {
     facts.push([t.lastData, a.ago === undefined ? t.noData : t.ago.replace("{d}", dur(a.ago))], [t.condition, t.staleRule.replace("{s}", String(INSTANCE_STALE_SEC))]);
   }
   if (a.lasted !== undefined) facts.push([t.lasted, dur(a.lasted)]);
 
   const path =
-    a.rule === "slo_burn" ? `slo/${encodeURIComponent(keyIdOf(a.key))}`
+    !a.service ? "settings/status"
+    : a.rule === "slo_burn" ? `slo/${encodeURIComponent(keyIdOf(a.key))}`
     : a.rule === "error_regressed" ? `errors/${encodeURIComponent(keyIdOf(a.key))}`
     : `services/${encodeURIComponent(a.service)}`;
   const url = new URL(`${baseUrl.replace(/\/+$/, "")}/${locale}/${path}`);

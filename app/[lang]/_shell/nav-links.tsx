@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { ActiveIcon, BellIcon, CallsIcon, DashboardIcon, EndpointsIcon, ErrorsIcon, LogsIcon, TargetIcon, TopologyIcon, TracesIcon } from "@/components/icons";
+import { ActiveIcon, BellIcon, CallsIcon, DashboardIcon, EndpointsIcon, ErrorsIcon, LogsIcon, MonitorIcon, TargetIcon, TopologyIcon, TracesIcon } from "@/components/icons";
 import { currentScope, scopedHref, type ScopedPage } from "./scope-url";
 
-type T = { dashboard: string; topology: string; active: string; traces: string; endpoints: string; errors: string; calls: string; logs: string; slo: string; alerts: string };
-type Key = "dashboard" | "topology" | ScopedPage;
+type T = { dashboard: string; topology: string; active: string; traces: string; endpoints: string; errors: string; calls: string; logs: string; slo: string; alerts: string; status: string };
+type Key = "dashboard" | "topology" | "status" | ScopedPage;
 const SECTIONS = ["topology", "active", "traces", "endpoints", "errors", "calls", "logs", "slo", "alerts"] as const;
 
 /** Sidebar items with the active one highlighted; scoped pages (active, traces, endpoints, errors, calls, logs, slo, alerts) carry the current service/instance. */
@@ -15,11 +15,12 @@ export default function NavLinks({ locale, t }: { locale: string; t: T }) {
   const sp = useSearchParams();
   const scope = currentScope(pathname, sp);
   const section = SECTIONS.find((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
-  // Pages reached from the user menu (account, settings) highlight nothing; service pages belong to the dashboard.
+  const status = pathname === `/${locale}/settings/status`;
+  // Pages reached from the user menu (account, user admin) highlight nothing; service pages belong to the dashboard.
   const offNav = ["account", "settings"].some((k) => pathname === `/${locale}/${k}` || pathname.startsWith(`/${locale}/${k}/`));
-  const active: Key | undefined = section ?? (offNav ? undefined : "dashboard");
+  const active: Key | undefined = section ?? (status ? "status" : offNav ? undefined : "dashboard");
   // Service, trace and error-group pages highlight their parent section but are not that page itself.
-  const exact = pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
+  const exact = status || pathname === (active === "dashboard" ? `/${locale}` : `/${locale}/${active}`);
   const hrefs = { active: scopedHref(locale, "active", scope, sp), traces: scopedHref(locale, "traces", scope, sp), endpoints: scopedHref(locale, "endpoints", scope, sp), errors: scopedHref(locale, "errors", scope, sp), calls: scopedHref(locale, "calls", scope, sp), logs: scopedHref(locale, "logs", scope, sp), slo: scopedHref(locale, "slo", scope, sp), alerts: scopedHref(locale, "alerts", scope, sp) };
   return <NavList locale={locale} t={t} active={active} exact={exact} hrefs={hrefs} />;
 }
@@ -37,6 +38,7 @@ export function NavList({ locale, t, active, exact, hrefs }: { locale: string; t
     { key: "logs", href: hrefs?.logs ?? `/${locale}/logs`, label: t.logs, Icon: LogsIcon },
     { key: "slo", href: hrefs?.slo ?? `/${locale}/slo`, label: t.slo, Icon: TargetIcon },
     { key: "alerts", href: hrefs?.alerts ?? `/${locale}/alerts`, label: t.alerts, Icon: BellIcon },
+    { key: "status", href: `/${locale}/settings/status`, label: t.status, Icon: MonitorIcon },
   ] as const;
   return (
     <ul className="grid gap-0.5 text-sm">

@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
   const base = `/${locale}/alerts`;
   return (
     // PC screens (the `fit` variant, >= 1280x760) get a one-screen layout with no page scroll; panels scroll inside:
-    //   title, rule filter, range, settings and channels links / scope
+    //   title, rule filter / scope, settings and channels links, range
     //   firing now        | episodes table
     //   per-rule summary  |
     // Smaller screens stack the same sections in DOM order and scroll as a normal page.
@@ -39,22 +39,40 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
           const p = parseAlertParams(sp);
           return (
             <>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <h1 className="text-xl font-semibold">{t.title}</h1>
+                <nav aria-label={t.rule} className="flex flex-wrap gap-1 text-sm">
+                  {[undefined, ...RULES].map((r) => (
+                    <Link
+                      key={r ?? "all"}
+                      href={`${base}${alertSearch(p, { rule: r })}`}
+                      aria-current={r === p.rule ? "page" : undefined}
+                      className={`border-b-2 px-2 py-1 ${r === p.rule ? "border-sky-500 font-medium" : "border-transparent opacity-70 hover:opacity-100"}`}
+                    >
+                      {r ? t.rules[r] : t.allRules}
+                    </Link>
+                  ))}
+                </nav>
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <h1 className="text-xl font-semibold">{t.title}</h1>
-                  <nav aria-label={t.rule} className="flex gap-1 text-sm">
-                    {[undefined, ...RULES].map((r) => (
-                      <Link
-                        key={r ?? "all"}
-                        href={`${base}${alertSearch(p, { rule: r })}`}
-                        aria-current={r === p.rule ? "page" : undefined}
-                        className={`border-b-2 px-2 py-1 ${r === p.rule ? "border-sky-500 font-medium" : "border-transparent opacity-70 hover:opacity-100"}`}
-                      >
-                        {r ? t.rules[r] : t.allRules}
+                <p className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="opacity-70">{t.scope}:</span>
+                  {p.service ? (
+                    <>
+                      <span className="rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 font-medium dark:border-sky-700 dark:bg-sky-950/40">{p.service}</span>
+                      {p.instances.map((i) => (
+                        <span key={i} className="rounded-full border border-black/15 px-2 py-0.5 font-mono dark:border-white/20">
+                          {i}
+                        </span>
+                      ))}
+                      <Link href={`${base}${alertSearch(p, { service: undefined, instances: [] })}`} className={link}>
+                        {t.clearScope}
                       </Link>
-                    ))}
-                  </nav>
-                </div>
+                    </>
+                  ) : (
+                    <span>{t.allServices}</span>
+                  )}
+                </p>
                 <div className="flex flex-wrap items-center gap-3">
                   <Link href={`${base}/settings${alertSearch(p)}`} className={`text-sm ${link}`}>
                     {t.settings}
@@ -71,24 +89,6 @@ export default async function Page({ searchParams }: PageProps<"/[lang]/alerts">
                   </nav>
                 </div>
               </div>
-              <p className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="opacity-70">{t.scope}:</span>
-                {p.service ? (
-                  <>
-                    <span className="rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 font-medium dark:border-sky-700 dark:bg-sky-950/40">{p.service}</span>
-                    {p.instances.map((i) => (
-                      <span key={i} className="rounded-full border border-black/15 px-2 py-0.5 font-mono dark:border-white/20">
-                        {i}
-                      </span>
-                    ))}
-                    <Link href={`${base}${alertSearch(p, { service: undefined, instances: [] })}`} className={link}>
-                      {t.clearScope}
-                    </Link>
-                  </>
-                ) : (
-                  <span>{t.allServices}</span>
-                )}
-              </p>
               <OffNote locale={locale} t={dict.channels} search={alertSearch(p)} />
               <Suspense key={JSON.stringify(p)} fallback={<div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />}>
                 <Body p={p} locale={locale} t={t} />
@@ -129,7 +129,7 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
     const ago = /ago=(\d+)s/.exec(a.last)?.[1];
     return a.rule === "instance_down" && a.stop > 0 && (ago === undefined || Number(ago) > INSTANCE_STALE_SEC);
   };
-  const svcHref = (a: Episode) => `/${locale}/services/${encodeURIComponent(a.service)}${a.instance ? `?${new URLSearchParams({ instance: a.instance })}` : ""}`;
+  const svcHref = (a: Episode) => !a.service ? `/${locale}/settings/status` : `/${locale}/services/${encodeURIComponent(a.service)}${a.instance ? `?${new URLSearchParams({ instance: a.instance })}` : ""}`;
   const shown = episodes.slice(0, EPISODE_LIMIT);
 
   return (
@@ -151,7 +151,7 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                       <div className="flex flex-wrap items-center gap-x-2">
                         <span className="font-semibold text-red-700 dark:text-red-400">{t.rules[a.rule]}</span>
                         <span className="wrap-anywhere">
-                          {a.service}
+                          {a.service || t.systemWide}
                           {a.instance && <span className="font-mono text-xs"> / {a.instance}</span>}
                         </span>
                         {state !== "active" && <span className="rounded bg-black/10 px-1.5 text-xs dark:bg-white/15">{state === "muted" ? t.muted : t.disabled}</span>}
@@ -164,7 +164,7 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                       </p>
                       <p className="flex gap-3 text-xs">
                         <Link href={svcHref(a)} className={link}>
-                          {t.serviceLink}
+                          {a.service ? t.serviceLink : t.statusLink}
                         </Link>
                         {a.rule === "slo_burn" && (
                           <Link href={`/${locale}/slo/${encodeURIComponent(keyIdOf(a.key))}`} className={link}>
@@ -245,7 +245,7 @@ async function Body({ p, locale, t }: { p: AlertParams; locale: Locale; t: T }) 
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         <Link href={svcHref(a)} className="hover:underline">
-                          {a.service}
+                          {a.service || t.systemWide}
                         </Link>
                       </td>
                       <td className="px-3 py-2 font-mono text-xs wrap-anywhere">{a.instance}</td>

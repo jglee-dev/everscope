@@ -51,7 +51,7 @@ ClickHouse 사용자·DB 이름(`otel`), `CLICKHOUSE_URL`, `TRUST_PROXY=1`은 `d
 
 ```bash
 docker compose -f deploy/compose.yml up -d --build
-docker compose -f deploy/compose.yml ps          # clickhouse가 healthy, 나머지 Up
+docker compose -f deploy/compose.yml ps          # clickhouse와 everscope가 healthy, 나머지 Up
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/ko/login   # 200
 ```
 
@@ -127,10 +127,47 @@ OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<호스트/파드 이름>,service.v
 - [ ] ClickHouse 포트(8123/9000)는 열지 않습니다. 관리가 필요하면 `docker compose -f deploy/compose.yml exec clickhouse clickhouse-client --user otel --password` (비밀번호 입력 프롬프트)
 - [ ] `deploy/.env`는 `chmod 600`, 저장소에 커밋하지 않습니다(`.gitignore`에 있음). 모든 비밀값은 `openssl`로 만든 값
 - [ ] 첫 로그인 후 `ADMIN_PASSWORD`를 `deploy/.env`에서 지웁니다
-- [ ] UI 앞에 **Cloudflare Access**(Zero Trust → Access → Applications, `everscope.<도메인>`에 이메일 OTP 등)를 두는 것을 권장합니다. `otlp.<도메인>`에는 두지 마세요(SDK가 로그인할 수 없음). 대신 토큰이 그 역할을 합니다
+- [ ] UI 앞에 **Cloudflare Access**(Zero Trust → Access → Applications, `everscope.<도메인>`에 이메일 OTP 등)를 두는 것을 권장합니다. 외부 모니터링을 쓴다면 `/api/health`만 예외로 둡니다([외부 모니터링](#외부-모니터링)). `otlp.<도메인>`에는 두지 마세요(SDK가 로그인할 수 없음). 대신 토큰이 그 역할을 합니다
 - [ ] Cloudflare의 Bot Fight Mode 등이 `otlp.<도메인>`의 POST를 막지 않는지 확인합니다
 
 ## 7. 운영
+
+### 외부 모니터링
+
+혼자 돌아가는 PC라서, 멈춘 것을 알려 줄 무언가가 **PC 밖에** 있어야 합니다. 무료 업타임 서비스(UptimeRobot, Better Stack, Cloudflare Health Checks 등)에 아래 주소를 등록하고, 상태 코드가 200이 아니면 알리도록 설정하세요. 확인 주기는 1~5분이면 충분합니다.
+
+```
+https://everscope.<도메인>/api/health
+```
+
+로그인 없이 열리는 유일한 데이터 주소입니다. 누구나 볼 수 있으므로 아래 값만 답하고 버전, 호스트, 용량, 서비스 이름, 오류 내용은 담지 않습니다. 결과는 약 10초 동안 재사용하므로 자주 호출해도 ClickHouse에 부담이 없습니다.
+
+```json
+{ "status": "ok", "database": "ok", "ingest": "ok" }
+```
+
+| 코드 | `status` | 뜻 |
+|---|---|---|
+| 200 | `ok` | 앱과 ClickHouse가 정상이고 데이터가 들어오는 중(`ingest: "ok"`), 또는 아직 한 번도 받은 적 없는 새 설치(`ingest: "none"`) |
+| 503 | `degraded` | ClickHouse는 정상이지만 5분 넘게 어떤 서비스에서도 데이터가 들어오지 않음(`ingest: "stale"`) |
+| 503 | `down` | ClickHouse에 3초 안에 연결되지 않음(`database: "down"`, `ingest: "unknown"`) |
+| 그 외(502, 530, 시간 초과) | - | everscope 컨테이너, 터널, 인터넷, PC 전원 중 하나가 꺼짐 |
+
+ClickHouse가 막 시작한 뒤 5분 동안은 보내는 쪽이 다시 연결할 시간을 주기 위해 `stale`로 보지 않습니다. 데이터를 5분보다 드물게 보내는 환경에서는 `stale`이 반복될 수 있습니다.
+
+무엇이 무엇을 잡는지:
+
+| 상황 | 외부 모니터링 | everscope 알림 | 컨테이너 healthcheck |
+|---|---|---|---|
+| PC 전원·인터넷·터널 끊김 | O | X (알림도 못 나감) | X |
+| ClickHouse 멈춤 | O | X (이력이 ClickHouse에 있어 평가 불가) | clickhouse가 unhealthy |
+| Collector 멈춤, 토큰·네트워크 문제로 전체 수신 중단 | O | O (데이터 수신 중단) | X |
+| 디스크 부족 | X (가득 차서 수신이 멈춘 뒤에야) | O (디스크 부족, 10% 미만) | X |
+| 서비스나 신호 하나만 안 들어옴 | X | 인스턴스 응답 없음 등 서비스별 규칙 | X |
+| everscope 프로세스가 응답 없음 | O | X | everscope가 unhealthy (표시만 하고 재시작하지 않음) |
+
+- **Cloudflare Access를 쓴다면** 업타임 서비스가 로그인 화면(302)을 받게 되므로 이 경로를 빼야 합니다. Zero Trust → Access → Applications에서 `everscope.<도메인>`, Path `api/health`로 애플리케이션을 하나 더 만들고 정책의 Action을 **Bypass**, 대상을 **Everyone**으로 둡니다. 더 구체적인 경로가 우선하므로 나머지 화면은 계속 보호됩니다. Bot Fight Mode가 업타임 서비스를 막지 않는지도 확인하세요.
+- 로그인하면 **시스템 상태** 화면(`/ko/settings/status`, 뷰어도 가능)에서 신호별 마지막 수신, 테이블별 용량, 디스크 여유 공간, 하루 증가량, 1분 집계 지연, 알림 평가 결과를 볼 수 있습니다. ClickHouse가 멈춰도 열립니다.
 
 ### 업데이트
 
@@ -173,6 +210,8 @@ crontab -e
 알림 채널의 웹훅 URL은 `AUTH_SECRET`으로 암호화돼 있어 **복원하려면 백업할 때와 같은 `AUTH_SECRET`이 필요합니다**. `deploy/.env`도 안전한 곳에 따로 보관하세요. 값이 다르면 채널은 남지만 URL을 화면에서 다시 입력해야 합니다.
 
 ### 디스크 사용량
+
+**시스템 상태** 화면(`/ko/settings/status`)에 테이블별 용량, 여유 공간, 하루 증가량이 나오고, 여유 공간이 10%(또는 5GB) 아래로 내려가면 [디스크 부족 알림](teams-webhook.md#시스템-전체-규칙)이 갑니다. 터미널에서는:
 
 ```bash
 df -h /var/lib/docker
